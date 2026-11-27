@@ -924,6 +924,15 @@ io.on("connection", (socket) => {
 });
 
 /* ==========================
+   SANTÉ — GET /api/health
+   Réponse minimale, sans accès à la base : sert à vérifier que l'API tourne et à la
+   "réveiller" (Render met les services gratuits en veille après ~15 min d'inactivité).
+========================== */
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, uptime: Math.round(process.uptime()) });
+});
+
+/* ==========================
    404 — Route non trouvée
    Middleware de fallback : toute requête non gérée reçoit une réponse JSON 404.
    Doit être déclaré après toutes les routes.

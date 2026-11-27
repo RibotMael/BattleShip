@@ -28,6 +28,9 @@
 //    --fix-null-users     remet Avatar = 1 aux utilisateurs dont l'avatar est NULL
 //                         (la clé étrangère est ON DELETE SET NULL)
 //
+//  Le format de chaque image est détecté d'après son CONTENU (PNG, JPEG, WebP, GIF, SVG) : un
+//  fichier `1.png` qui contient en fait un JPEG est importé avec le bon `mime_type`.
+//
 //  Le script est IDEMPOTENT : on peut le relancer sans risque.
 // ============================================================
 
@@ -52,8 +55,66 @@ const PNG_SIGNATURE = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
 
+// Reconnaît le vrai format d'une image d'après ses premiers octets. Un fichier "1.png" peut très
+// bien contenir un JPEG ou un WebP : le navigateur a besoin du BON mime_type pour l'afficher.
+function detectFormat(buf) {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(PNG_SIGNATURE))
+    return { name: "PNG", mime: "image/png" };
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+    return { name: "JPEG", mime: "image/jpeg" };
+  const head = buf.toString("latin1", 0, 12);
+  if (head.startsWith("GIF87a") || head.startsWith("GIF89a"))
+    return { name: "GIF", mime: "image/gif" };
+  if (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP")
+    return { name: "WebP", mime: "image/webp" };
+  if (/<svg[\s>]/.test(buf.toString("utf8", 0, 2000)))
+    return { name: "SVG", mime: "image/svg+xml" };
+  return null;
+}
+
+// Explique pourquoi un fichier n'est pas une image exploitable.
+function describeUnknown(buf) {
+  const text = buf.toString("utf8", 0, 120);
+  if (text.startsWith("version https://git-lfs")) {
+    return "pointeur Git LFS : le vrai fichier n'a pas été téléchargé (fais `git lfs pull` ou re-télécharge les assets)";
+  }
+  if (/^\s*(<!doctype html|<html)/i.test(text))
+    return "page HTML (téléchargement raté ?)";
+  const hex = [...buf.subarray(0, 8)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join(" ");
+  return `format non reconnu (premiers octets : ${hex} ; taille : ${buf.length} octets)`;
+}
+
 // ---------- arguments ----------
-const args = process.argv.slice(2);
+// Normalisation : un copier-coller depuis un chat ou une page web glisse souvent des espaces
+// insécables / caractères invisibles après l'option, ou remplace "--" par un tiret long (— ou –).
+// Sans cela, "--overwrite" suivi d'un espace insécable n'était PAS reconnu (et ignoré en silence).
+const cleanArg = (a) =>
+  a
+    .replace(/[\u00a0\u200b-\u200d\u2060\u202f\ufeff]/g, "")
+    .trim()
+    .replace(/^[\u2010-\u2015\u2212]{1,2}(?=[A-Za-z])/, "--");
+const args = process.argv
+  .slice(2)
+  .map(cleanArg)
+  .filter((a) => a.length > 0);
+
+const KNOWN_FLAGS = ["--dry-run", "--check", "--overwrite", "--fix-null-users"];
+for (const a of args) {
+  if (
+    a.startsWith("--") &&
+    !KNOWN_FLAGS.includes(a) &&
+    !a.startsWith("--sql=")
+  ) {
+    console.error(`❌ Option inconnue : ${a}`);
+    console.error(
+      `   Options valides : ${KNOWN_FLAGS.join("  ")}  --sql=fichier.sql`,
+    );
+    process.exit(1);
+  }
+}
+
 const flag = (n) => args.includes(`--${n}`);
 const option = (n) =>
   args
@@ -107,22 +168,21 @@ function scanAvatars() {
         warn(`${file} : ${buffer.length} octets (> 2 Mo), ignoré`);
         continue;
       }
-      if (ext === ".png" && !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
-        warn(`${file} : ce n'est pas un vrai PNG (fichier corrompu ?), ignoré`);
+      const format = detectFormat(buffer);
+      if (!format) {
+        warn(`${file} : ${describeUnknown(buffer)} → ignoré`);
         continue;
       }
-      if (
-        ext === ".svg" &&
-        !/<svg[\s>]/.test(buffer.toString("utf8", 0, 2000))
-      ) {
-        warn(`${file} : ce n'est pas un vrai SVG, ignoré`);
-        continue;
+      if (format.mime !== MIME[ext]) {
+        log(
+          `ℹ️  ${file} : contient en réalité du ${format.name} (extension ${ext}) → importé avec le type ${format.mime}`,
+        );
       }
       if (base.has(id)) {
         warn(`${file} : ID ${id} déjà fourni par ${base.get(id).file}, ignoré`);
         continue;
       }
-      base.set(id, { id, file, buffer, mime: MIME[ext] });
+      base.set(id, { id, file, buffer, mime: format.mime });
     } else if (/^\d+[A-Za-z_-]+$/.test(stem)) {
       variants.push(file);
     } else {
@@ -214,12 +274,24 @@ function writeSqlFile(scan, outFile) {
 }
 
 async function connect() {
+  const sslEnabled = ["true", "1"].includes(
+    String(process.env.DB_SSL).toLowerCase(),
+  );
   return mysql.createConnection({
     host: process.env.DB_HOST,
     port: process.env.DB_PORT || 3306,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
+    ssl: sslEnabled
+      ? {
+          rejectUnauthorized:
+            process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false",
+          ...(process.env.DB_SSL_CA
+            ? { ca: process.env.DB_SSL_CA.replace(/\\n/g, "\n") }
+            : {}),
+        }
+      : undefined,
   });
 }
 
