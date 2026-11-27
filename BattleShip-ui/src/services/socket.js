@@ -1,6 +1,5 @@
 import { io } from "socket.io-client";
 
-// CORRECTION 7 : warning explicite si la variable d'env est manquante
 const SOCKET_URL = import.meta.env.VITE_API_URL;
 if (!SOCKET_URL) {
   console.error("❌ VITE_API_URL non défini — la connexion socket va échouer.");
@@ -14,18 +13,12 @@ const socket = io(SOCKET_URL, {
   timeout: 10000,
   autoConnect: true,
   withCredentials: true,
+  // Le JWT est relu à CHAQUE (re)connexion : le serveur identifie le joueur grâce à lui
+  // (il ne fait plus confiance au userId envoyé dans les événements).
+  auth: (cb) => cb({ token: localStorage.getItem("token") }),
 });
 
-function getUserId() {
-  try {
-    const user = JSON.parse(localStorage.getItem("user"));
-    return user?.id || user?.ID_Users || null;
-  } catch {
-    return null;
-  }
-}
-
-// CORRECTION 6 : stocker le gameId actif pour pouvoir rejoindre la room après reconnexion
+// gameId actif : permet de rejoindre à nouveau la room de la partie après une reconnexion
 let _activeGameId = null;
 
 export function setActiveGame(gameId) {
@@ -36,8 +29,24 @@ export function clearActiveGame() {
   _activeGameId = null;
 }
 
+// Envoie le JWT courant au serveur. Nécessaire après un login/logout sur une connexion
+// déjà ouverte (le handshake n'a lu le token qu'à la connexion).
+export function authenticateSocket() {
+  const token = localStorage.getItem("token");
+  if (token) socket.emit("authenticate", { token });
+}
+
+// NB : "connect" est émis à la connexion INITIALE et à CHAQUE reconnexion.
+// (Les événements "reconnect" / "reconnect_failed" ne sont pas émis par le socket mais par
+// son Manager : l'ancien socket.on("reconnect") ne se déclenchait donc jamais, et la room de
+// la partie n'était jamais restaurée après une coupure réseau.)
 socket.on("connect", () => {
   console.info("🔌 Socket connecté :", socket.id);
+  // Les rooms serveur sont perdues à la déconnexion : on rejoint celle de la partie en cours.
+  // (App.vue se charge de register-user / join-user-room sur ce même événement.)
+  if (_activeGameId) {
+    socket.emit("join-game", { gameId: _activeGameId });
+  }
 });
 
 socket.on("disconnect", (reason) => {
@@ -47,28 +56,17 @@ socket.on("disconnect", (reason) => {
   }
 });
 
-socket.on("reconnect_failed", () => {
+socket.io.on("reconnect_failed", () => {
   console.error("❌ Socket : échec de reconnexion définitif");
   window.dispatchEvent(new CustomEvent("socket-unreachable"));
 });
 
-// CORRECTION 6 : après reconnexion, restaurer toutes les rooms (user + game en cours)
-socket.on("reconnect", (attempt) => {
-  console.info(`✅ Socket reconnecté après ${attempt} tentative(s)`);
-  const userId = getUserId();
-  if (userId) {
-    registerOnline(userId);
-    // join-user-room était manquant ici — rooms perdues après reconnexion
-    socket.emit("join-user-room", { userId: Number(userId) });
-  }
-  // Rejoindre la room de la partie en cours si elle existe
-  if (_activeGameId) {
-    socket.emit("join-game", { gameId: _activeGameId });
-  }
-});
-
 export function registerOnline(userId) {
-  if (userId) socket.emit("register-user", { userId: Number(userId) });
+  if (!userId) return;
+  // Identifie d'abord la connexion (compte qui vient de se connecter), puis la déclare en ligne.
+  // Les deux émissions sont traitées dans l'ordre par le serveur.
+  authenticateSocket();
+  socket.emit("register-user", { userId: Number(userId) });
 }
 
 export function rejoinGame(gameId, userId) {

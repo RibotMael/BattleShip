@@ -2,7 +2,7 @@ import { reactive } from "vue";
 import api from "@/api/api.js";
 
 export const userBus = reactive({
-  userUpdated: false
+  userUpdated: false,
 });
 
 export const invitationStore = reactive({
@@ -17,8 +17,9 @@ export function sendInvite(invite) {
 }
 
 export function removeInvitation(inviteId) {
+  // Le back renvoie la clé `ID` (colonne SQL) ; `id` est conservé pour les invitations locales
   invitationStore.invitations = invitationStore.invitations.filter(
-    (inv) => inv.id !== inviteId
+    (inv) => (inv.ID ?? inv.id) !== inviteId,
   );
 }
 
@@ -32,11 +33,11 @@ export function normalizeUser(user) {
   };
 }
 
-// Charger les invitations depuis le backend 
+// Charger les invitations depuis le backend
 export async function fetchInvitations(userId) {
   try {
-    const res = await api.get(`/games/invite/${userId}`);
-    
+    const res = await api.get(`/invitation/${userId}`);
+
     const data = res.data;
 
     if (data.success && Array.isArray(data.invitations)) {
@@ -44,7 +45,7 @@ export async function fetchInvitations(userId) {
     } else {
       invitationStore.invitations = [];
     }
-  } catch (err) {
+  } catch {
     invitationStore.invitations = [];
   }
 }

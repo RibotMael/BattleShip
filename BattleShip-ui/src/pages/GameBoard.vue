@@ -1,20 +1,37 @@
 <template>
+  <!-- ============================================================
+    COMPOSANT PRINCIPAL : GameBoard
+    Gère l'affichage du plateau de jeu (Bataille Navale).
+    Deux modes : normal (1v1, FFA) et équipe (2v2, 3v3, 4v4).
+    Affiche :
+      - La grille du joueur (ses propres bateaux)
+      - La/les grille(s) adversaire(s) cliquables
+      - Le timer de tour sous forme d'anneau SVG
+      - Les popups de fin de partie et de paramètres
+    ============================================================ -->
   <div class="battle-page background-tactical">
+    <!-- Overlay de battement de cœur : s'affiche quand des bateaux sont coulés.
+         L'intensité et la vitesse augmentent proportionnellement aux pertes. -->
     <div
       v-if="lostShipsCount > 0 && !gameOver"
       class="damage-overlay"
       :style="heartbeatStyle"
     ></div>
+
+    <!-- ========== EN-TÊTE TACTIQUE ========== -->
     <header class="tactical-header">
       <div class="header-left">
+        <!-- Animation radar décorative (CSS) -->
         <div class="radar-ping"></div>
         <h1>{{ i18nStore.t("game_sector") }}</h1>
       </div>
 
       <div class="header-right">
+        <!-- Bouton Paramètres : ouvre la modale de réglages audio -->
         <button class="btn-tactical settings" @click="goToSettings" title="Paramètres">
           <span class="btn-text">{{ i18nStore.t("game_params") }}</span>
           <span class="btn-icon">
+            <!-- Icône engrenage SVG -->
             <svg
               width="16"
               height="16"
@@ -32,9 +49,12 @@
             </svg>
           </span>
         </button>
+
+        <!-- Bouton Abandon : envoie une requête d'élimination volontaire -->
         <button class="btn-tactical abandon" @click="abandonGame" title="Abandonner la partie">
           <span class="btn-text">{{ i18nStore.t("game_abandon") }}</span>
           <span class="btn-icon">
+            <!-- Icône croix SVG -->
             <svg
               width="14"
               height="14"
@@ -52,11 +72,15 @@
       </div>
     </header>
 
+    <!-- ========== OVERLAY SPECTATEUR ==========
+         Affiché quand le joueur est éliminé en mode équipe.
+         Il reste spectateur et peut quitter la partie. -->
     <div v-if="isSpectator && !gameOver" class="spectator-overlay">
       <div class="overlay-msg">{{ i18nStore.t("game_eliminated") }}</div>
       <button class="btn-tactical abandon" @click="goHome" style="margin-top: 10px">
         <span class="btn-text">Quitter la partie</span>
         <span class="btn-icon">
+          <!-- Icône sortie/déconnexion SVG -->
           <svg
             width="14"
             height="14"
@@ -74,23 +98,32 @@
       </button>
     </div>
 
+    <!-- ============================================================
+      BRANCHE MODE ÉQUIPE (2v2, 3v3, 4v4)
+      Layout 3 colonnes : grille propre + alliés | timer | ennemis
+    ============================================================ -->
     <main v-if="isTeamMode" class="tactical-layout team-layout">
-      <!-- GAUCHE : ma grille + alliés en accordéon -->
+      <!-- ========== COLONNE GAUCHE : Ma grille + panneau alliés ========== -->
       <section class="fleet-side team-left">
+        <!-- Grille personnelle du joueur -->
         <div class="grid-container main-player">
           <h2 class="grid-label">
             <span class="dot"></span>{{ i18nStore.t("game_my_fleet") }}
+            <!-- Bouton masquer/révéler la grille du joueur (confidentialité) -->
             <button class="btn-hide-grid" @click="isGridHidden = !isGridHidden">
               <span class="hide-label">{{
                 isGridHidden ? i18nStore.t("game_reveal") : i18nStore.t("game_hide")
               }}</span>
             </button>
           </h2>
+
           <div class="grid-zone">
+            <!-- Masque animé affiché par-dessus la grille quand elle est cachée -->
             <transition name="mask-fade">
               <div v-if="isGridHidden" class="grid-mask">
-                <span class="grid-mask-icon"
-                  ><svg
+                <span class="grid-mask-icon">
+                  <!-- Icône cadenas SVG -->
+                  <svg
                     width="32"
                     height="32"
                     viewBox="0 0 24 24"
@@ -105,8 +138,17 @@
                 <span class="grid-mask-text">{{ i18nStore.t("game_fleet_hidden") }}</span>
               </div>
             </transition>
+
+            <!-- Grille floue quand masquée (classe conditionnelle CSS) -->
             <div class="grid-wrapper" :class="{ 'grid-blurred': isGridHidden }">
               <div class="grid-radar player-grid">
+                <!-- Chaque cellule de la grille 10x10 (100 cellules) du joueur.
+                     Classes CSS appliquées selon l'état :
+                       ship    → cellule occupée par un bateau
+                       hit     → touchée
+                       miss    → tir adverse manqué
+                       sunk    → bateau coulé
+                       pending → tir en attente de résolution -->
                 <div
                   v-for="(cell, index) in playerGrid"
                   :key="'me-' + index"
@@ -124,9 +166,13 @@
           </div>
         </div>
 
-        <!-- Alliés : panneau collapsible -->
+        <!-- ===== Panneau alliés collapsible =====
+             Liste les grilles (en miniature) des coéquipiers.
+             Affiche leur pseudo et l'état de leurs cases (hit/miss/sunk). -->
         <div class="allies-panel" v-if="allies.length > 0">
+          <!-- Bouton accordéon : ouvre/ferme le panneau alliés -->
           <button class="allies-toggle" @click="showAllies = !showAllies">
+            <!-- Icône groupe de personnes SVG -->
             <svg
               width="13"
               height="13"
@@ -141,12 +187,17 @@
               <path d="M16 3.13a4 4 0 0 1 0 7.75" />
             </svg>
             ALLIÉS ({{ allies.length }})
+            <!-- Chevron qui pivote (CSS) selon l'état ouvert/fermé -->
             <span class="toggle-chevron" :class="{ rotated: showAllies }">▸</span>
           </button>
+
+          <!-- Contenu animé (transition slide) du panneau alliés -->
           <transition name="allies-slide">
             <div v-if="showAllies" class="allies-container">
+              <!-- Bloc miniature par allié -->
               <div v-for="ally in allies" :key="'ally-' + ally.id" class="ally-mini-block">
                 <h3 class="mini-label">{{ ally.pseudo }}</h3>
+                <!-- Mini-grille de l'allié en lecture seule (pas cliquable) -->
                 <div class="mini-grid ally-grid">
                   <div
                     v-for="(cell, index) in ally.grid"
@@ -161,10 +212,10 @@
         </div>
       </section>
 
-      <!-- CENTRE : timer -->
-      <!-- =============================================
-     TIMER — MODE ÉQUIPE (remplace le bloc existant)
-     ============================================= -->
+      <!-- ========== COLONNE CENTRALE : Timer de tour (Mode Équipe) ==========
+           Anneau SVG animé représentant le temps restant dans le tour.
+           Le stroke-dashoffset est mis à jour dynamiquement via updateCircle().
+           Classe 'timer-low' déclenchée sous 5 secondes pour un effet visuel d'urgence. -->
       <section class="system-status timer-container">
         <div class="timer-module">
           <svg
@@ -174,7 +225,9 @@
             height="100"
             style="overflow: visible"
           >
+            <!-- Cercle de fond (toujours plein, couleur atténuée) -->
             <circle class="timer-bg" cx="50" cy="50" r="45" />
+            <!-- Cercle de progression : stroke-dashoffset calculé dynamiquement -->
             <circle
               ref="timerCircle"
               class="progress-ring__circle timer-bar"
@@ -184,15 +237,19 @@
               :class="{ 'timer-low': turnTimer <= 5 }"
             />
           </svg>
+          <!-- Valeur numérique du timer affichée au centre de l'anneau -->
           <div class="timer-data">
             <span class="t-value">{{ turnTimer }}s</span>
           </div>
         </div>
       </section>
 
-      <!-- DROITE : ennemis avec onglets -->
+      <!-- ========== COLONNE DROITE : Grilles ennemies avec onglets ========== -->
       <section class="fleet-side team-right">
-        <!-- Barre d'onglets ennemis -->
+        <!-- Onglets de navigation entre les ennemis
+             Chaque onglet correspond à un ennemi identifié par son pseudo.
+             L'onglet actif (currentOpponentIndex) est mis en évidence.
+             Les onglets des joueurs éliminés reçoivent la classe 'eliminated-tab'. -->
         <div class="enemy-tabs" v-if="enemies.length > 0">
           <button
             v-for="(enemy, i) in enemies"
@@ -209,14 +266,16 @@
           >
             <span class="tab-dot"></span>
             <span class="tab-pseudo">{{ enemy.pseudo }}</span>
+            <!-- Indicateur de ciblage actif uniquement sur l'onglet sélectionné -->
             <span v-if="currentOpponentIndex === i" class="tab-target-icon">◎</span>
           </button>
         </div>
 
-        <!-- Grille de l'ennemi actif uniquement -->
+        <!-- Grille de l'ennemi actuellement ciblé (currentEnemy) -->
         <div class="grid-container enemy-section" v-if="currentEnemy">
           <h2 class="grid-label enemy">
             <span class="dot"></span>
+            <!-- Icône viseur/réticule SVG -->
             <svg
               width="13"
               height="13"
@@ -235,8 +294,12 @@
             {{ currentEnemy.pseudo }}
             <span class="target-indicator">◀ CIBLE</span>
           </h2>
+
           <div class="grid-wrapper target-focus is-targeted">
             <div class="grid-radar opponent-grid">
+              <!-- Cellules de la grille ennemi, cliquables pour viser.
+                   La classe 'selected' indique la cellule en attente de confirmation de tir.
+                   Appel à selectEnemyCell() avec l'index de l'ennemi et de la cellule. -->
               <div
                 v-for="(cell, index) in currentEnemy.grid"
                 :key="'enemy-cell-' + index"
@@ -253,7 +316,8 @@
             </div>
           </div>
 
-          <!-- Résumé des autres ennemis -->
+          <!-- Miniatures des autres ennemis non ciblés actuellement.
+               Cliquer dessus change la cible active (currentOpponentIndex). -->
           <div class="other-enemies-row" v-if="enemies.length > 1">
             <div
               v-for="(enemy, i) in enemies"
@@ -267,6 +331,7 @@
               :title="'Cibler ' + enemy.pseudo"
             >
               <span class="thumb-pseudo">{{ enemy.pseudo }}</span>
+              <!-- Mini-grille de l'ennemi (aperçu visuel de ses cases) -->
               <div class="thumb-grid">
                 <div
                   v-for="(cell, idx) in enemy.grid"
@@ -281,26 +346,36 @@
       </section>
     </main>
 
+    <!-- ============================================================
+      BRANCHE MODE NORMAL (1v1, FFA sans équipe)
+      Layout 3 colonnes : grille joueur | timer | grille adversaire
+    ============================================================ -->
     <main v-else class="tactical-layout br-layout grids-wrapper">
+      <!-- ========== COLONNE GAUCHE : Grille personnelle ========== -->
       <section class="fleet-side player-side grid-section player-section">
         <div class="grid-container main-player">
           <h2 class="grid-label">
             <span class="dot"></span>{{ i18nStore.t("game_my_fleet") }}
+            <!-- Bouton masquer/révéler (même logique qu'en mode équipe) -->
             <button class="btn-hide-grid" @click="isGridHidden = !isGridHidden">
               <span class="hide-label">{{
                 isGridHidden ? i18nStore.t("game_reveal") : i18nStore.t("game_hide")
               }}</span>
             </button>
           </h2>
+
           <div class="grid-zone">
+            <!-- Masque cadenas (identique au mode équipe) -->
             <transition name="mask-fade">
               <div v-if="isGridHidden" class="grid-mask">
                 <span class="grid-mask-icon">🔒</span>
                 <span class="grid-mask-text">{{ i18nStore.t("game_fleet_hidden") }}</span>
               </div>
             </transition>
+
             <div class="grid-wrapper" :class="{ 'grid-blurred': isGridHidden }">
               <div class="grid-radar player-grid">
+                <!-- 100 cellules de la grille joueur avec états visuels identiques au mode équipe -->
                 <div
                   v-for="(cell, index) in playerGrid"
                   :key="'me-' + index"
@@ -319,6 +394,9 @@
         </div>
       </section>
 
+      <!-- ========== COLONNE CENTRALE : Timer de tour (Mode Normal)
+           Identique au timer du mode équipe. ref="timerCircle" permet
+           l'accès direct au DOM pour animer le stroke-dashoffset. ========== -->
       <section class="system-status timer-container">
         <div class="timer-module">
           <svg
@@ -344,10 +422,13 @@
         </div>
       </section>
 
+      <!-- ========== COLONNE DROITE : Grille adversaire (Mode Normal) ========== -->
       <section class="fleet-side enemy-side grid-section opponent-section">
         <div class="grid-container">
           <h2 class="grid-label enemy">
             <span class="dot"></span> CIBLE :
+            <!-- Dropdown de sélection d'adversaire en mode FFA (plusieurs joueurs).
+                 Lié à currentOpponentIndex via v-model. -->
             <select
               v-if="opponents.length > 1"
               v-model="currentOpponentIndex"
@@ -357,10 +438,14 @@
                 {{ opp.pseudo }}
               </option>
             </select>
+            <!-- En 1v1, affichage statique sans sélecteur -->
             <span v-else>ADVERSAIRE</span>
           </h2>
+
           <div class="grid-wrapper target-focus is-targeted">
             <div class="grid-radar opponent-grid">
+              <!-- Cellules de la grille adversaire. Cliquables via selectCell(index).
+                   La cellule 'selected' est celle que le joueur a choisie pour tirer. -->
               <div
                 v-for="(cell, index) in currentOpponent.grid"
                 :key="'opp-cell-' + index"
@@ -380,13 +465,22 @@
       </section>
     </main>
 
+    <!-- ============================================================
+      POPUP DE FIN DE PARTIE
+      Affichée via endPopup (booléen).
+      Contient : icône de résultat, message, récompenses (gold/XP),
+      barre de progression XP, et bouton retour à l'accueil.
+    ============================================================ -->
     <transition name="hud-fade">
       <div v-if="endPopup" class="hud-overlay popup-overlay">
         <div class="hud-popup popup-content" :class="popupResultClass">
+          <!-- Ligne décorative lumineuse en haut du popup -->
           <div class="glow-line"></div>
 
+          <!-- Bandeau résultat : icône + titre (Victoire / Défaite / Égalité / Abandon) -->
           <header class="popup-result-banner">
             <span class="popup-result-icon">
+              <!-- Icône trophée → victoire -->
               <svg
                 v-if="popupIcon === 'trophy'"
                 width="52"
@@ -405,6 +499,7 @@
                 <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
                 <path d="M18 2H6v7a6 6 0 0 0 12 0V2z" />
               </svg>
+              <!-- Icône robot triste → défaite -->
               <svg
                 v-else-if="popupIcon === 'defeat'"
                 width="52"
@@ -423,6 +518,7 @@
                 <line x1="15" y1="12" x2="15.01" y2="12" stroke-width="3" />
                 <path d="M10 17h4" />
               </svg>
+              <!-- Icône balance → égalité -->
               <svg
                 v-else-if="popupIcon === 'draw'"
                 width="52"
@@ -440,6 +536,7 @@
                 <path d="M15 18l3-9 3 9a3 3 0 0 1-6 0z" />
                 <line x1="3" y1="21" x2="21" y2="21" />
               </svg>
+              <!-- Icône drapeau → abandon -->
               <svg
                 v-else-if="popupIcon === 'abandon'"
                 width="52"
@@ -458,10 +555,13 @@
             <h2 class="popup-result-title">{{ popupMessage }}</h2>
           </header>
 
+          <!-- Bloc récompenses (affiché uniquement quand rewardData est disponible) -->
           <div v-if="rewardData" class="reward-grid rewards-section">
             <div class="rewards-row">
+              <!-- Carte crédits (gold) gagnés -->
               <div class="reward-box gold reward-card gold-card">
                 <span class="reward-card-icon">
+                  <!-- Icône pièce/dollar SVG -->
                   <svg
                     width="32"
                     height="32"
@@ -482,8 +582,11 @@
                   <span class="label reward-card-label">{{ i18nStore.t("game_credits") }}</span>
                 </div>
               </div>
+
+              <!-- Carte XP (points d'expérience) gagnés -->
               <div class="reward-box xp reward-card xp-card">
                 <span class="reward-card-icon">
+                  <!-- Icône étoile SVG -->
                   <svg
                     width="32"
                     height="32"
@@ -506,11 +609,13 @@
               </div>
             </div>
 
+            <!-- Bonus gold de montée de niveau (affiché si levelUp ET bonus > 0) -->
             <div
               v-if="rewardData.levelUp && rewardData.levelUpGoldGain > 0"
               class="levelup-gold-note"
             >
               <span style="display: flex; align-items: center; gap: 6px">
+                <!-- Icône cadeau SVG -->
                 <svg
                   width="14"
                   height="14"
@@ -532,7 +637,9 @@
               <span class="levelup-gold-amount">+{{ rewardData.levelUpGoldGain }} 🪙</span>
             </div>
 
+            <!-- Bannière de level-up (nouveau niveau atteint) -->
             <div v-if="rewardData.levelUp" class="levelup-banner">
+              <!-- Icône médaille SVG -->
               <svg
                 width="14"
                 height="14"
@@ -550,6 +657,9 @@
               {{ i18nStore.t("game_level_reached", { n: rewardData.newLevel }) }}
             </div>
 
+            <!-- Barre de progression XP animée.
+                 La largeur (animatedXpPercent) est animée via CSS transition
+                 après un délai de 400ms pour un effet visuel progressif. -->
             <div class="xp-module xp-progress-block">
               <div class="xp-info xp-progress-header">
                 <span>NIV. {{ rewardData.newLevel }}</span>
@@ -559,17 +669,20 @@
                 >
               </div>
               <div class="xp-track xp-bar-track">
+                <!-- La largeur est liée à animatedXpPercent (0→valeur réelle avec délai) -->
                 <div class="xp-fill xp-bar-fill" :style="{ width: animatedXpPercent + '%' }"></div>
               </div>
             </div>
           </div>
 
+          <!-- Placeholder de chargement des récompenses (trois points animés) -->
           <div v-else class="rewards-loading">
             <span class="loading-dot"></span>
             <span class="loading-dot"></span>
             <span class="loading-dot"></span>
           </div>
 
+          <!-- Bouton retour à l'accueil -->
           <button class="btn-radar validate btn-home" @click="goHome">
             {{ i18nStore.t("game_return_hq") }}
           </button>
@@ -577,6 +690,12 @@
       </div>
     </transition>
 
+    <!-- ============================================================
+      MODALE PARAMÈTRES IN-GAME
+      Accessible via le bouton "Paramètres" dans l'en-tête.
+      Permet de régler : volume musique, effets sonores, effet heartbeat.
+      Fermeture par clic sur l'overlay ou le bouton "Fermer".
+    ============================================================ -->
     <transition name="hud-fade">
       <div
         v-if="showSettings"
@@ -588,6 +707,7 @@
 
           <header class="popup-result-banner">
             <h2 class="popup-result-title" style="font-size: 1.2rem; letter-spacing: 3px">
+              <!-- Icône engrenage (réutilisée depuis l'en-tête) -->
               <svg
                 width="18"
                 height="18"
@@ -609,6 +729,7 @@
           </header>
 
           <div class="settings-modal-body">
+            <!-- Slider volume musique (0–100), lié à settingsStore.musicVolume -->
             <section class="settings-modal-section">
               <p class="settings-modal-label">VOLUME MUSIQUE</p>
               <div class="settings-modal-row">
@@ -623,6 +744,8 @@
               </div>
             </section>
 
+            <!-- Slider effets sonores (0–100), lié à settingsStore.effectsVolume.
+                 Ce volume est appliqué aux sons de tir et de destruction. -->
             <section class="settings-modal-section">
               <p class="settings-modal-label">EFFETS SONORES</p>
               <div class="settings-modal-row">
@@ -637,6 +760,7 @@
               </div>
             </section>
 
+            <!-- Toggle (checkbox stylisée) pour activer/désactiver l'effet heartbeat visuel -->
             <section class="settings-modal-section">
               <div class="settings-modal-row settings-modal-switch-row">
                 <p class="settings-modal-label" style="margin: 0">EFFET HEARTBEAT</p>
@@ -648,6 +772,7 @@
             </section>
           </div>
 
+          <!-- Fermeture de la modale paramètres -->
           <button class="btn-radar" @click="showSettings = false">FERMER</button>
         </div>
       </div>
@@ -656,92 +781,142 @@
 </template>
 
 <script>
-import socket, { rejoinGame, setActiveGame, clearActiveGame } from "../services/socket.js";
-import heartbeatSrc from "@/assets/audio/BattementsDeCoeur.mp3";
-import { userBus } from "@/eventBus.js";
-import { settingsStore } from "@/stores/settings";
-import shootSrc from "@/assets/audio/shoot.mp3";
-import destructionSrc from "@/assets/audio/Destruction.mp3";
-import { i18nStore } from "@/stores/i18n";
-import { useShopStore } from "@/stores/shopStore.js";
+// ============================================================
+//  IMPORTS
+// ============================================================
 
+// Service Socket.IO : gestion de la connexion temps réel
+import socket, { rejoinGame, setActiveGame, clearActiveGame } from "../services/socket.js";
+
+// Fichiers audio embarqués (import statique via Vite)
+import heartbeatSrc from "@/assets/audio/BattementsDeCoeur.mp3"; // Son battement de cœur (danger)
+import shootSrc from "@/assets/audio/shoot.mp3"; // Son de tir
+import destructionSrc from "@/assets/audio/Destruction.mp3"; // Son de destruction (bateau coulé)
+
+// Bus d'événements global pour notifier les autres composants (ex. mise à jour du profil)
+import { userBus } from "@/eventBus.js";
+
+// Stores Pinia/réactifs
+import { settingsStore } from "@/stores/settings"; // Réglages audio et visuels
+import { i18nStore } from "@/stores/i18n"; // Internationalisation (textes traduits)
+import { useShopStore } from "@/stores/shopStore.js"; // Thèmes visuels achetés par l'utilisateur
+
+// URL de base de l'API (configurée via variable d'environnement Vite)
 const API_BASE_URL = import.meta.env.VITE_API_URL;
+
+// Les routes /api/games exigent désormais un JWT : fetch() natif n'ajoute pas l'en-tête
+// Authorization (contrairement à l'instance axios de api.js), on le fait ici.
+function authFetch(url, options = {}) {
+  const token = localStorage.getItem("token");
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return fetch(url, { ...options, headers });
+}
 
 export default {
   name: "GameBoard",
+
+  // ============================================================
+  //  SETUP (Composition API partielle)
+  //  Permet d'accéder au shopStore (Pinia) dans les options API
+  // ============================================================
   setup() {
     const shopStore = useShopStore();
     return { shopStore };
   },
+
+  // ============================================================
+  //  PROPS
+  //  gameId   : identifiant unique de la partie (fourni par le routeur)
+  //  gameType : type de partie ("1v1", "2v2", "3v3", "4v4", …)
+  // ============================================================
   props: {
     gameId: { type: String, required: true },
     gameType: { type: String, default: "" },
   },
-  data() {
-    const rawUser = JSON.parse(localStorage.getItem("user")) || {};
 
+  // ============================================================
+  //  DATA — État local du composant
+  // ============================================================
+  data() {
+    // Récupération de l'utilisateur depuis le localStorage
+    // Normalisation : si l'objet utilise ID_Users au lieu de id, on crée l'alias
+    const rawUser = JSON.parse(localStorage.getItem("user")) || {};
     if (!rawUser.id && rawUser.ID_Users) rawUser.id = rawUser.ID_Users;
 
     return {
-      //  Utilisateur et Configuration
-      user: rawUser,
-      settingsStore,
-      i18nStore,
-      showSettings: false,
+      // ----- Utilisateur et Configuration -----
+      user: rawUser, // Données du joueur connecté
+      settingsStore, // Store des paramètres (partagé avec la modale settings)
+      i18nStore, // Store i18n pour les textes traduits
+      showSettings: false, // Contrôle l'affichage de la modale paramètres
 
-      //  Grille et Joueurs
+      // ----- Grille et Joueurs -----
+      // playerGrid : tableau de 100 objets { shipNumber, status } représentant la grille 10x10
       playerGrid: Array.from({ length: 100 }, () => ({ shipNumber: 0, status: "" })),
-      opponents: [],
-      allies: [],
-      enemies: [],
-      myTeamNumber: null,
-      isSpectator: false,
-      isGridHidden: false,
-      detectedTeamMode: false,
-      playerStatus: "in_game",
-      showAllies: true,
+      opponents: [], // Liste de tous les adversaires (mode normal)
+      allies: [], // Liste des alliés (mode équipe uniquement)
+      enemies: [], // Liste des ennemis (mode équipe uniquement)
+      myTeamNumber: null, // Numéro d'équipe du joueur (null = pas en mode équipe)
+      isSpectator: false, // Vrai si le joueur est éliminé mais regarde la suite
+      isGridHidden: false, // Vrai si le joueur a masqué sa propre grille
+      detectedTeamMode: false, // Vrai si le serveur a confirmé un mode équipe
+      playerStatus: "in_game", // "in_game" | "dead" — statut du joueur dans la partie
+      showAllies: true, // Contrôle l'accordéon du panneau alliés
 
-      //  Logique de Tour et Timers
-      currentOpponentIndex: 0,
-      selectedEnemyIndex: 0,
-      turnTimer: 7,
-      turnStartAt: null,
-      turnInterval: null,
-      localTimerInterval: null,
-      fetchInterval: null,
-      pollingTimer: null,
+      // ----- Logique de Tour et Timers -----
+      currentOpponentIndex: 0, // Index dans opponents[] ou enemies[] de la cible active
+      selectedEnemyIndex: 0, // Index de l'ennemi dont la cellule est sélectionnée
+      turnTimer: 7, // Secondes restantes dans le tour en cours (7 par défaut)
+      turnStartAt: null, // Timestamp de début de tour (pour synchronisation)
+      turnInterval: null, // Intervalle de tick du timer (remplacé par _startLocalTick)
+      localTimerInterval: null, // Intervalle local pour le décompte fluide
+      fetchInterval: null, // Intervalle de polling HTTP (tirs, statut de partie)
+      pollingTimer: null, // Second intervalle de polling (checkGameStatus + fetchEnemyShots)
 
-      //  Actions de Jeu
-      selectedCell: null,
-      isSelecting: false,
-      hasFiredThisTurn: false,
-      _firingLock: false,
+      // ----- Actions de Jeu -----
+      selectedCell: null, // Index de la cellule sélectionnée pour tirer (null = aucune)
+      isSelecting: false, // Verrou court (150ms) pour éviter les clics doubles
+      hasFiredThisTurn: false, // Vrai si le joueur a déjà tiré ce tour
+      firingLock: false, // Verrou interne contre les tirs en double (fin de tour auto)
 
-      //  Fin de partie et Récompenses
-      gameOver: false,
-      endPopup: false,
-      popupMessage: "",
-      popupIcon: "",
-      rewardData: null,
-      rewardClaimed: false,
-      animatedXpPercent: 0,
+      // ----- Fin de partie et Récompenses -----
+      gameOver: false, // Vrai quand la partie est terminée
+      endPopup: false, // Contrôle l'affichage du popup de fin de partie
+      popupMessage: "", // Texte principal du popup ("Victoire !", "Défaite !", …)
+      popupIcon: "", // Icône du popup : "trophy" | "defeat" | "draw" | "abandon"
+      rewardData: null, // Données de récompenses reçues via socket "reward-granted"
+      rewardClaimed: false, // Évite de réclamer les récompenses plusieurs fois
+      animatedXpPercent: 0, // Valeur animée (0→réel) pour la barre XP du popup
 
-      //  Audio
-      heartbeatAudio: null,
-      shootAudio: null,
-      destructionAudio: null,
+      // ----- Audio -----
+      heartbeatAudio: null, // Instance Audio du son de battement de cœur
+      shootAudio: null, // Instance Audio du son de tir
+      destructionAudio: null, // Instance Audio du son de destruction
     };
   },
+
+  // ============================================================
+  //  COMPUTED — Propriétés calculées (réactives)
+  // ============================================================
   computed: {
+    // ID du joueur connecté (compatible avec les deux formats de l'objet user)
     userId() {
       return this.user?.id || this.user?.ID_Users || null;
     },
+
+    // Détermine si la partie est en mode équipe d'après le gameType ou la réponse serveur
     isTeamMode() {
       return ["2v2", "3v3", "4v4"].includes(this.gameType) || this.detectedTeamMode;
     },
+
+    // Commodité : vrai si la partie est un 1v1 strict
     is1v1() {
       return this.gameType === "1v1";
     },
+
+    // Nombre de bateaux distincts coulés du joueur
+    // Utilisé pour l'intensité de l'effet heartbeat
     lostShipsCount() {
       const sunkShipNumbers = new Set(
         this.playerGrid
@@ -750,21 +925,26 @@ export default {
       );
       return sunkShipNumbers.size;
     },
+
+    // Style inline dynamique de l'overlay heartbeat
+    // Plus les bateaux coulent, plus l'animation est rapide et intense
     heartbeatStyle() {
       if (!this.settingsStore.showHeartbeat || this.lostShipsCount <= 0 || this.gameOver) {
         return { display: "none" };
       }
       const maxShips = 5;
       const ratio = Math.min(this.lostShipsCount / maxShips, 1);
-      const duration = 2 - ratio * 1.5;
-      const intensity = 0.2 + ratio * 0.6;
-      const spread = 30 + ratio * 40;
+      const duration = 2 - ratio * 1.5; // Durée : 2s (0 bateau coulé) → 0.5s (tous coulés)
+      const intensity = 0.2 + ratio * 0.6; // Opacité rouge : 0.2 → 0.8
+      const spread = 30 + ratio * 40; // Étendue du dégradé radial : 30% → 70%
       return {
         animationDuration: `${duration}s`,
         background: `radial-gradient(circle, transparent ${100 - spread}%, rgba(180, 0, 0, ${intensity}) 100%)`,
         display: "block",
       };
     },
+
+    // Adversaire actuellement ciblé en mode normal (basé sur currentOpponentIndex)
     currentOpponent() {
       return (
         this.opponents[this.currentOpponentIndex] || {
@@ -774,6 +954,8 @@ export default {
         }
       );
     },
+
+    // Ennemi actuellement ciblé en mode équipe (basé sur currentOpponentIndex dans enemies[])
     currentEnemy() {
       return (
         this.enemies[this.currentOpponentIndex] || {
@@ -783,6 +965,8 @@ export default {
         }
       );
     },
+
+    // Classe CSS du popup selon le résultat (pour la couleur de fond)
     popupResultClass() {
       const map = {
         trophy: "popup-victory",
@@ -792,6 +976,8 @@ export default {
       };
       return map[this.popupIcon] || "";
     },
+
+    // Pourcentage d'XP dans le niveau actuel (0–100), utilisé pour la barre de progression
     xpProgressPercent() {
       if (!this.rewardData) return 0;
       const { xpIntoLevel, xpNeededForNext } = this.rewardData;
@@ -799,7 +985,13 @@ export default {
       return Math.min(100, Math.floor((xpIntoLevel / xpNeededForNext) * 100));
     },
   },
+
+  // ============================================================
+  //  WATCH — Observateurs réactifs
+  // ============================================================
   watch: {
+    // Quand rewardData change : déclenche l'animation de la barre XP
+    // Réinitialise à 0 puis attend 400ms avant d'animer vers la valeur cible
     rewardData(val) {
       if (!val) {
         this.animatedXpPercent = 0;
@@ -812,22 +1004,39 @@ export default {
         }, 400);
       });
     },
+
+    // Surveillance profonde de la grille joueur : met à jour la vitesse du heartbeat
     playerGrid: {
       deep: true,
       handler() {
         this.updateHeartbeatSpeed();
       },
     },
+
+    // Arrête le heartbeat audio dès que la partie est terminée
     gameOver(val) {
       if (val) this.stopHeartbeat();
     },
   },
+
+  // ============================================================
+  //  MOUNTED — Initialisation au montage du composant
+  // ============================================================
   mounted() {
+    // Nettoyage préventif des listeners socket (évite les doublons en cas de remontage)
     this.removeSocketListeners();
+
+    // Initialisation principale : grille, adversaires, connexion socket
     this.initGame();
+
+    // Initialisation des objets Audio
     this.initAudio();
+
+    // Démarrage du son heartbeat (silencieux si aucun bateau coulé)
     this.playHeartbeat();
 
+    // ---- Listener reconnexion socket ----
+    // Si la connexion est perdue puis rétablie, on rejoint la partie et resynchronise le timer
     socket.on(
       "connect",
       (this._onSocketReconnect = () => {
@@ -838,27 +1047,42 @@ export default {
       }),
     );
 
+    // ---- Réception du timer serveur ----
+    // Si timeLeft >= 7, c'est un nouveau tour → réinitialisation complète
     socket.on("turn-timer", (data) => {
       if (data.timeLeft >= 7) this.clearPendingCells();
       this.socketTurnTimer(data);
     });
 
+    // ---- Fin de tour ----
     socket.on("turn-ended", () => this.endTurn());
+
+    // ---- Tir effectué par n'importe quel joueur ----
     socket.on("shot-fired", (data) => this.onShotFired(data));
+
+    // ---- Joueur éliminé (soi ou adversaire) ----
     socket.on("player-eliminated", ({ playerId }) => {
       this.onPlayerEliminated({ playerId });
     });
+
+    // ---- Fin de partie (reçu une seule fois) ----
     socket.on("game-over", (data) => {
       if (!this.gameOver) this.handleGameOver(data);
     });
+
+    // ---- Démarrage/redémarrage de partie ----
     socket.on("game-started", (data) => this.handleGameStarted(data));
 
+    // ---- Cellule verrouillée par un autre joueur (indication pending) ----
+    // Ne s'applique pas au tireur lui-même (shooterId === user.id ignoré)
     socket.on("cell-pending", (data) => {
       const { targetId, index, shooterId } = data;
       if (shooterId === this.user.id) return;
       this.updateGridCell(targetId, index, "pending");
     });
 
+    // ---- Déverrouillage d'une cellule (annulation de sélection) ----
+    // Remet la cellule à vide uniquement si elle était encore en état "pending"
     socket.on("cell-unlocked", (data) => {
       const { targetId, index } = data;
       const pool = this.isTeamMode ? this.enemies : this.opponents;
@@ -868,22 +1092,30 @@ export default {
       }
     });
 
+    // ---- Récompenses accordées (gold, XP, level-up) ----
+    // Reçu une seule fois après la fin de partie.
+    // Met à jour localStorage et notifie les autres composants via userBus.
     socket.on("reward-granted", (data) => {
-      socket.off("reward-granted");
+      socket.off("reward-granted"); // Dé-inscription immédiate pour éviter les doublons
 
       if (this.rewardClaimed || this.isSpectator) return;
       this.rewardClaimed = true;
       this.rewardData = data;
 
+      // Mise à jour du cache localStorage de l'utilisateur
       const stored = JSON.parse(localStorage.getItem("user")) || {};
       stored.gold = data.newGold;
       stored.xp = data.newXp;
       stored.level = data.newLevel;
       stored.niveau = data.newLevel;
       localStorage.setItem("user", JSON.stringify(stored));
+
+      // Signal réactif pour que d'autres composants rafraîchissent leurs données
       userBus.userUpdated = !userBus.userUpdated;
     });
 
+    // ---- Résultat de l'émission "shoot" (confirmation serveur) ----
+    // En cas d'échec, on libère le verrou pour autoriser un nouveau tir
     socket.on("shot-result", (data) => {
       if (!data.success) {
         this.hasFiredThisTurn = false;
@@ -893,6 +1125,8 @@ export default {
       this.selectedCell = null;
     });
 
+    // ---- Surveillance du volume (réactivité sur le store) ----
+    // Applique immédiatement le nouveau volume à tous les objets Audio existants
     this.$watch(
       () => this.settingsStore.effectsVolume,
       (newVolume) => {
@@ -902,16 +1136,28 @@ export default {
       },
     );
   },
+
+  // ============================================================
+  //  BEFORE UNMOUNT — Nettoyage avant destruction du composant
+  // ============================================================
   beforeUnmount() {
     if (this.pollingTimer) clearInterval(this.pollingTimer);
     if (this.localTimerInterval) clearInterval(this.localTimerInterval);
     clearInterval(this.fetchInterval);
     clearInterval(this.turnInterval);
-    this.removeSocketListeners();
-    this.stopHeartbeat();
-    this.stopPolling();
+    this.removeSocketListeners(); // Supprime tous les écouteurs socket
+    this.stopHeartbeat(); // Arrête et libère l'Audio heartbeat
+    this.stopPolling(); // Arrête le polling HTTP
   },
+
+  // ============================================================
+  //  METHODS — Méthodes de l'instance
+  // ============================================================
   methods: {
+    // ----------------------------------------------------------
+    // Supprime tous les écouteurs socket enregistrés par ce composant.
+    // Appelé avant l'enregistrement (mounted) et avant la destruction.
+    // ----------------------------------------------------------
     removeSocketListeners() {
       if (this._onSocketReconnect) {
         socket.off("connect", this._onSocketReconnect);
@@ -928,6 +1174,11 @@ export default {
       socket.off("shot-result");
     },
 
+    // ----------------------------------------------------------
+    // Démarre le polling HTTP toutes les 5s :
+    //   - fetchEnemyShots() : récupère les tirs adverses
+    //   - checkGameStatus() : vérifie si la partie est terminée
+    // ----------------------------------------------------------
     startPolling() {
       this.stopPolling();
       this.pollingTimer = setInterval(() => {
@@ -936,6 +1187,7 @@ export default {
       }, 5000);
     },
 
+    // Arrête et réinitialise le polling HTTP
     stopPolling() {
       if (this.pollingTimer) {
         clearInterval(this.pollingTimer);
@@ -943,19 +1195,27 @@ export default {
       }
     },
 
+    // Placeholder : les récompenses arrivent via l'événement socket "reward-granted"
     claimReward() {
       // Les récompenses arrivent via socket
     },
 
+    // ----------------------------------------------------------
+    // Synchronise toutes les grilles avec l'historique complet des tirs.
+    // Appelée au montage et après reconnexion pour rattraper l'état courant.
+    // Traite : tirs entrants (sur le joueur), tirs sortants (sur les ennemis),
+    //          et en mode équipe, tous les tirs alliés/ennemis.
+    // ----------------------------------------------------------
     async syncAllShots() {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/shots?playerId=${this.user.id}`,
           { credentials: "include" },
         );
         const data = await res.json();
         if (!data || !data.success) return;
 
+        // Mise à jour de la grille du joueur avec les tirs reçus
         if (data.incomingShots) {
           const updatedGrid = [...this.playerGrid];
           data.incomingShots.forEach((s) => {
@@ -967,6 +1227,7 @@ export default {
           this.playerGrid = updatedGrid;
         }
 
+        // Mise à jour des grilles adverses avec les tirs du joueur
         const myShots = data.playerShots || [];
         myShots.forEach((s) => {
           if (!s.result) return;
@@ -974,6 +1235,7 @@ export default {
           this.updateGridCell(s.target_id, idx, String(s.result).toLowerCase(), s.positions);
         });
 
+        // En mode équipe, synchronise aussi les tirs de tous les participants
         if (this.isTeamMode && data.allShots) {
           data.allShots.forEach((s) => {
             if (s.result && s.state === "resolved") {
@@ -982,15 +1244,23 @@ export default {
             }
           });
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Traite les données du timer reçues via socket "turn-timer".
+    // Si timeLeft >= 6.5 → nouveau tour (réinitialisation complète).
+    // Sinon → resynchronise si l'écart avec le timer local dépasse 1.5s.
+    // ----------------------------------------------------------
     socketTurnTimer({ timeLeft, turnStartAt }) {
       if (this.gameOver) return;
 
       const isNewTurn = timeLeft >= 6.5;
 
       if (isNewTurn) {
+        // Nouveau tour : reset des verrous et de la sélection
         this.hasFiredThisTurn = false;
         this._firingLock = false;
         this.isSelecting = false;
@@ -1004,10 +1274,12 @@ export default {
         return;
       }
 
+      // Mise à jour du timestamp de début si fourni
       if (turnStartAt) {
         this.turnStartAt = turnStartAt;
       }
 
+      // Correction du timer local si dérive > 1.5s ou si le tick n'est pas démarré
       if (!this.localTimerInterval || Math.abs(this.turnTimer - timeLeft) > 1.5) {
         this.turnTimer = Math.ceil(timeLeft);
         this._startLocalTick();
@@ -1015,7 +1287,13 @@ export default {
       }
     },
 
+    // ----------------------------------------------------------
+    // Lance un décompte local (intervalle de 250ms) indépendant du serveur.
+    // Calcule le temps restant en fonction de l'horloge locale pour un affichage fluide.
+    // Se termine automatiquement à 0 en appelant endTurn().
+    // ----------------------------------------------------------
     _startLocalTick() {
+      // Arrêt de l'ancien tick s'il existe
       if (this.localTimerInterval) {
         clearInterval(this.localTimerInterval);
         this.localTimerInterval = null;
@@ -1031,6 +1309,7 @@ export default {
           return;
         }
 
+        // Calcul du temps restant basé sur l'écoulement réel (évite la dérive des setInterval)
         const elapsed = (Date.now() - localStartTime) / 1000;
         const raw = initialTimeLeft - elapsed;
         const computed = raw <= 0 ? 0 : Math.ceil(raw);
@@ -1040,6 +1319,7 @@ export default {
           this.$nextTick(this.updateCircle);
         }
 
+        // Fin du tour : arrêt du tick et déclenchement de endTurn()
         if (computed <= 0) {
           clearInterval(this.localTimerInterval);
           this.localTimerInterval = null;
@@ -1048,23 +1328,27 @@ export default {
       }, 250);
     },
 
+    // ----------------------------------------------------------
+    // Resynchronise le timer avec le serveur via HTTP GET /timer.
+    // Corrige une dérive > 1500ms ou un timer bloqué à 0.
+    // ----------------------------------------------------------
     async resyncTimer() {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/games/${this.gameId}/timer`);
+        const res = await authFetch(`${API_BASE_URL}/api/games/${this.gameId}/timer`);
         const data = await res.json();
 
         if (!data.success || typeof data.timeLeft !== "number") return;
-
         if (!data.turnStartAt) return;
 
         const newTs = data.turnStartAt;
-
         const drift = this.turnStartAt ? Math.abs(newTs - this.turnStartAt) : Infinity;
 
+        // Correction uniquement si la dérive est significative ou si le timer est bloqué
         if (drift > 1500 || this.turnTimer === 0) {
           this.turnStartAt = newTs;
           this.turnTimer = data.timeLeft;
 
+          // Si c'est un nouveau tour, on réinitialise les verrous
           if (data.timeLeft >= 6) {
             this.hasFiredThisTurn = false;
             this._firingLock = false;
@@ -1079,9 +1363,15 @@ export default {
             this.$nextTick(this.updateCircle);
           }
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Appelée à la fin du timer (0s) ou sur événement socket "turn-ended".
+    // Si le joueur n'a pas tiré, un tir automatique aléatoire est envoyé.
+    // ----------------------------------------------------------
     endTurn() {
       if (this.gameOver) return;
 
@@ -1093,26 +1383,38 @@ export default {
       this.turnTimer = 0;
       this.updateCircle();
 
+      // Tir automatique si le joueur n'a pas agi et qu'aucun verrou n'est actif
       if (!this.hasFiredThisTurn && !this._firingLock) {
         this._firingLock = true;
         this.validateShot();
       }
     },
 
+    // ----------------------------------------------------------
+    // Met à jour l'anneau SVG du timer en calculant le stroke-dashoffset.
+    // ratio = turnTimer / 7 → offset = circumference * (1 - ratio)
+    // La transition CSS est désactivée au début du tour pour un reset instantané.
+    // ----------------------------------------------------------
     updateCircle() {
       const circle = this.$refs.timerCircle;
       if (!circle) return;
       const radius = 45;
-      const circumference = 2 * Math.PI * radius;
+      const circumference = 2 * Math.PI * radius; // ≈ 282.7
       const ratio = Math.max(0, Math.min(this.turnTimer / 7, 1));
       const offset = circumference - ratio * circumference;
+      // Désactive la transition à 7s pour le reset instantané
       circle.style.transition = this.turnTimer === 7 ? "none" : "stroke-dashoffset 1s linear";
       circle.style.strokeDashoffset = offset;
     },
 
+    // ----------------------------------------------------------
+    // Gère l'événement socket "game-started" (redémarrage de partie).
+    // Réinitialise l'état, synchronise les tirs et relance le timer.
+    // ----------------------------------------------------------
     handleGameStarted(data) {
       this.resetGameState();
 
+      // Polling HTTP de secours pour les tirs et le statut
       this.fetchInterval = setInterval(async () => {
         await this.fetchEnemyShots();
         await this.checkGameStatus();
@@ -1120,6 +1422,7 @@ export default {
 
       this.syncAllShots();
 
+      // Calcul du turnStartAt pour compenser le temps écoulé depuis le début du tour
       const tl = data.timeLeft || 7;
       this.turnStartAt = data.turnStartAt ? data.turnStartAt : Date.now() - (7 - tl) * 1000;
       this.turnTimer = tl;
@@ -1127,6 +1430,10 @@ export default {
       this.updateCircle();
     },
 
+    // ----------------------------------------------------------
+    // Réinitialise tous les états liés à une partie en cours.
+    // Appelée avant d'initialiser ou de redémarrer une partie.
+    // ----------------------------------------------------------
     resetGameState() {
       clearInterval(this.turnInterval);
       clearInterval(this.fetchInterval);
@@ -1151,6 +1458,11 @@ export default {
       this.rewardClaimed = false;
     },
 
+    // ----------------------------------------------------------
+    // Point d'entrée principal : initialise la partie au montage.
+    // Séquence : reset → fetch grille → fetch adversaires → sync tirs →
+    //            rejoindre la room socket → démarrer polling.
+    // ----------------------------------------------------------
     async initGame() {
       if (this.pollingInterval) clearInterval(this.pollingInterval);
       this.pollingInterval = setInterval(() => {
@@ -1158,17 +1470,21 @@ export default {
         this.fetchEnemyShots();
       }, 5000);
       this.resetGameState();
-      setActiveGame(this.gameId);
-      await this.fetchPlayerBoard();
-      await this.fetchOpponents();
+      setActiveGame(this.gameId); // Mémorise la partie active pour la gestion de reconnexion
+
+      await this.fetchPlayerBoard(); // Charge la grille du joueur
+      await this.fetchOpponents(); // Charge la liste des adversaires/alliés/ennemis
+
+      // Chargement du thème visuel acheté par le joueur (si pas déjà en cache)
       const userId = this.user?.id || this.user?.ID_Users;
       if (userId && this.shopStore.items.length === 0) {
         await this.shopStore.fetchShop(userId);
       }
-      this.shopStore.applyThemeToDOM();
+      this.shopStore.applyThemeToDOM(); // Applique le thème CSS personnalisé
 
+      // Vérification préalable : si la partie est déjà terminée, retour à l'accueil
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/status?playerId=${this.user.id}`,
         );
         const data = await res.json();
@@ -1176,19 +1492,25 @@ export default {
           this.$router.replace("/");
           return;
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
 
       await this.$nextTick();
-      await this.syncAllShots();
-      await this.fetchEnemyShots();
+      await this.syncAllShots(); // Rattrapage de l'historique des tirs
+      await this.fetchEnemyShots(); // Premier polling immédiat
+
+      // Rejoindre les rooms socket nécessaires
       socket.emit("join-game", { gameId: this.gameId, playerId: this.user.id });
       socket.emit("join-user-room", { userId: this.userId });
       socket.emit("player-ready", { gameId: this.gameId, playerId: this.user.id });
 
+      // Démarrage du polling périodique (si pas déjà actif)
       if (!this.fetchInterval) {
         this.fetchInterval = setInterval(async () => {
           await this.fetchEnemyShots();
           await this.checkGameStatus();
+          // Resynchronisation du timer si bloqué à 0
           if (this.turnTimer === 0 && !this.gameOver) {
             await this.resyncTimer();
           }
@@ -1196,22 +1518,33 @@ export default {
       }
     },
 
+    // ----------------------------------------------------------
+    // Récupère la disposition des bateaux du joueur depuis l'API.
+    // Convertit le tableau 2D en tableau plat de 100 objets { shipNumber, status }.
+    // ----------------------------------------------------------
     async fetchPlayerBoard() {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/board?playerId=${this.user.id}`,
         );
         const data = await res.json();
         if (!data.success) return;
+        // flat() aplatit le tableau 2D 10x10 en tableau de 100 éléments
         this.playerGrid = data.board
           .flat()
           .map((cell) => ({ shipNumber: cell > 0 ? cell : 0, status: "" }));
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Récupère un seul adversaire (mode 1v1 simple, non utilisé en FFA).
+    // Initialise opponents[] avec un seul élément.
+    // ----------------------------------------------------------
     async fetchOpponent() {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/opponent?playerId=${this.user.id}`,
         );
         const data = await res.json();
@@ -1224,12 +1557,20 @@ export default {
           },
         ];
         this.currentOpponentIndex = 0;
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Récupère tous les adversaires et détermine le mode de jeu.
+    // En mode équipe : sépare allies[] et enemies[] selon myTeamNumber.
+    // En mode normal : tous les joueurs sont dans opponents[].
+    // Préserve les grilles existantes pour éviter de perdre l'état visuel.
+    // ----------------------------------------------------------
     async fetchOpponents() {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/opponents?playerId=${this.user.id}`,
         );
         const data = await res.json();
@@ -1237,18 +1578,20 @@ export default {
 
         this.myTeamNumber = data.myTeamNumber ?? null;
 
-        // ✅ Sauvegarder les grilles actuelles AVANT tout écrasement
+        // Sauvegarde des grilles actuelles avant écrasement (pour ne pas perdre l'état des tirs)
         const existingGrids = {};
         [...this.opponents, ...this.enemies, ...this.allies].forEach((o) => {
           if (o.id && o.grid) existingGrids[String(o.id)] = o.grid;
         });
 
+        // Construction de la liste complète en réutilisant les grilles existantes
         const all = data.opponents.map((o) => ({
           ...o,
           grid: existingGrids[String(o.id)] ?? Array(100).fill(""),
         }));
 
         if (this.myTeamNumber !== null) {
+          // Mode équipe : séparation alliés / ennemis selon le numéro d'équipe
           this.detectedTeamMode = true;
           this.allies = all.filter(
             (o) => o.team_number !== null && Number(o.team_number) === Number(this.myTeamNumber),
@@ -1259,11 +1602,13 @@ export default {
           this.opponents = all;
           this.currentOpponentIndex = 0;
         } else {
+          // Mode normal : ciblage circulaire basé sur les IDs triés
           this.detectedTeamMode = false;
           this.opponents = all;
           this.allies = [];
           this.enemies = [];
           if (all.length > 0) {
+            // Détermine la cible initiale par ordre croissant d'ID (le joueur suivant dans la liste)
             const allIds = [...all.map((o) => Number(o.id)), Number(this.user.id)].sort(
               (a, b) => a - b,
             );
@@ -1273,17 +1618,27 @@ export default {
             this.currentOpponentIndex = finalIndex !== -1 ? finalIndex : 0;
           }
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Met à jour une cellule dans la/les grille(s) d'un joueur cible.
+    // Patche opponents[], enemies[] et allies[] si la cible y figure.
+    // Si value = "sunk", propage aussi les positions du bateau coulé.
+    // Déclenche la réactivité Vue en remplaçant les références de tableaux.
+    // ----------------------------------------------------------
     updateGridCell(targetId, index, value, positions = []) {
       const resClean = String(value).toLowerCase();
 
+      // Fonction locale : cherche targetId dans un tableau et met à jour sa grille
       const patchArray = (array) => {
         const idxInArray = array.findIndex((o) => String(o.id) === String(targetId));
         if (idxInArray !== -1) {
           const newGrid = [...array[idxInArray].grid];
           newGrid[index] = resClean;
+          // Propagation des positions du bateau coulé (toutes les cases → "sunk")
           if (positions && positions.length > 0) {
             positions.forEach((p) => {
               newGrid[p.y * 10 + p.x] = "sunk";
@@ -1299,15 +1654,20 @@ export default {
       if (this.isTeamMode) {
         patchArray(this.enemies);
         patchArray(this.allies);
+        // Remplacement des références pour déclencher la réactivité Vue
         this.enemies = [...this.enemies];
         this.allies = [...this.allies];
       }
       if (hasChanged) this.opponents = [...this.opponents];
     },
 
+    // ----------------------------------------------------------
+    // Vérifie via l'API si la partie est terminée.
+    // Si oui, déclenche handleGameOver() avec les données de résultat.
+    // ----------------------------------------------------------
     async checkGameStatus() {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/status?playerId=${this.user.id}`,
         );
         const data = await res.json();
@@ -1320,9 +1680,18 @@ export default {
             isDraw: data.winner_id === null && data.winner_team === null,
           });
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Sélectionne une cellule sur la grille adversaire (mode normal).
+    // Vérifie les conditions : partie active, joueur vivant, pas déjà tiré,
+    //   pas en cours de sélection, timer > 0, cellule disponible.
+    // Émet "lock-cell" pour prévenir les autres joueurs (cellule "pending").
+    // Déverrouille l'ancienne cellule si une sélection précédente existait.
+    // ----------------------------------------------------------
     selectCell(index) {
       if (
         this.gameOver ||
@@ -1334,11 +1703,13 @@ export default {
         return;
 
       const val = this.currentOpponent.grid[index];
+      // Cellules déjà jouées ou verrouillées par un autre joueur
       if (["hit", "miss", "sunk", "pending"].includes(val)) return;
-      if (this.selectedCell === index) return;
+      if (this.selectedCell === index) return; // Déjà sélectionnée
 
-      this.isSelecting = true;
+      this.isSelecting = true; // Verrou temporaire (150ms) anti-double-clic
 
+      // Déverrouillage de l'ancienne cellule sélectionnée
       if (this.selectedCell !== null) {
         const oldIndex = this.selectedCell;
         this.updateGridCell(this.currentOpponent.id, oldIndex, "");
@@ -1350,6 +1721,7 @@ export default {
         });
       }
 
+      // Sélection de la nouvelle cellule
       this.selectedCell = index;
       this.updateGridCell(this.currentOpponent.id, index, "selected");
       socket.emit("lock-cell", {
@@ -1359,11 +1731,17 @@ export default {
         shooterId: this.user.id,
       });
 
+      // Libération du verrou après 150ms
       setTimeout(() => {
         this.isSelecting = false;
       }, 150);
     },
 
+    // ----------------------------------------------------------
+    // Sélectionne une cellule sur la grille d'un ennemi spécifique (mode équipe).
+    // Fonctionne de la même façon que selectCell() mais sur enemies[enemyIndex].
+    // Met également à jour currentOpponentIndex pour changer la cible active.
+    // ----------------------------------------------------------
     selectEnemyCell(enemyIndex, cellIndex) {
       if (
         this.gameOver ||
@@ -1382,6 +1760,7 @@ export default {
 
       this.isSelecting = true;
 
+      // Déverrouillage de la cellule précédemment sélectionnée (peut être sur un autre ennemi)
       if (this.selectedCell !== null) {
         const prevEnemy = this.enemies[this.currentOpponentIndex];
         if (prevEnemy) {
@@ -1395,6 +1774,7 @@ export default {
         }
       }
 
+      // Mise à jour de la cible et sélection
       this.currentOpponentIndex = enemyIndex;
       this.selectedCell = cellIndex;
       this.updateGridCell(enemy.id, cellIndex, "selected");
@@ -1410,6 +1790,10 @@ export default {
       }, 150);
     },
 
+    // ----------------------------------------------------------
+    // Réinitialise toutes les cellules "pending" et "selected" sur les grilles ennemies.
+    // Appelée au début d'un nouveau tour pour nettoyer les réservations du tour précédent.
+    // ----------------------------------------------------------
     clearPendingCells() {
       const pool = this.isTeamMode ? this.enemies : this.opponents;
       pool.forEach((opp) => {
@@ -1418,6 +1802,11 @@ export default {
       this.selectedCell = null;
     },
 
+    // ----------------------------------------------------------
+    // Valide et envoie le tir du joueur.
+    // Si aucune cellule n'est sélectionnée, tire aléatoirement sur une case disponible.
+    // Protégé par hasFiredThisTurn et _firingLock pour éviter les doublons.
+    // ----------------------------------------------------------
     async validateShot() {
       if (this.gameOver || this.hasFiredThisTurn || this.playerStatus === "dead") return;
 
@@ -1430,6 +1819,8 @@ export default {
       }
 
       let index = this.selectedCell;
+
+      // Tir automatique si aucune cellule sélectionnée
       if (index === null) {
         const available = [];
         target.grid.forEach((v, i) => {
@@ -1440,6 +1831,7 @@ export default {
           this._firingLock = false;
           return;
         }
+        // Choix aléatoire parmi les cellules disponibles
         index = available[Math.floor(Math.random() * available.length)];
       }
 
@@ -1450,17 +1842,24 @@ export default {
         await this.sendShoot(index, target);
       } catch (error) {
         console.error("Erreur lors de l'envoi du tir:", error);
+        // En cas d'erreur, on libère les verrous pour permettre une nouvelle tentative
         this.hasFiredThisTurn = false;
         this._firingLock = false;
       }
     },
 
+    // ----------------------------------------------------------
+    // Gère l'élimination d'un joueur (soi ou adversaire).
+    // - Si c'est le joueur lui-même : passage en mode spectateur (équipe)
+    //   ou affichage du popup de défaite (mode normal).
+    // - Sinon : retire le joueur éliminé de la liste et ajuste currentOpponentIndex.
+    // ----------------------------------------------------------
     onPlayerEliminated(data) {
       if (data.playerId === this.user.id) {
-        if (this.playerStatus === "dead") return;
+        if (this.playerStatus === "dead") return; // Déjà traité
         this.playerStatus = "dead";
         if (this.isTeamMode) {
-          this.enterSpectatorMode();
+          this.enterSpectatorMode(); // Reste spectateur si des alliés sont encore en jeu
         } else {
           this.popupIcon = data.reason === "abandon" ? "abandon" : "defeat";
           const msg =
@@ -1472,21 +1871,23 @@ export default {
       }
 
       if (this.isTeamMode) {
+        // Mémorise si l'ennemi courant est celui qui vient d'être éliminé
         const wasCurrentEnemy =
           String(this.enemies[this.currentOpponentIndex]?.id) === String(data.playerId);
 
         const oldEnemies = [...this.enemies];
 
+        // Retire le joueur éliminé de enemies[] et allies[]
         this.enemies = this.enemies.filter((o) => String(o.id) !== String(data.playerId));
-
         this.allies = this.allies.filter((o) => String(o.id) !== String(data.playerId));
 
+        // Préserve les grilles des ennemis restants
         this.enemies = this.enemies.map((enemy) => {
           const existing = oldEnemies.find((e) => String(e.id) === String(enemy.id));
-
           return existing || enemy;
         });
 
+        // Correction de l'index si nécessaire
         if (this.enemies.length > 0) {
           if (wasCurrentEnemy || this.currentOpponentIndex >= this.enemies.length) {
             this.currentOpponentIndex = Math.min(
@@ -1508,6 +1909,7 @@ export default {
 
         const oldOpponents = [...this.opponents];
 
+        // Retire l'adversaire éliminé en préservant les grilles des autres
         this.opponents = this.opponents
           .filter((opp) => String(opp.id) !== String(data.playerId))
           .map((opp) => {
@@ -1515,6 +1917,7 @@ export default {
             return existing || opp;
           });
 
+        // Première correction d'index
         if (this.opponents.length > 0) {
           this.currentOpponentIndex = Math.min(
             this.currentOpponentIndex,
@@ -1526,7 +1929,7 @@ export default {
 
         this.selectedCell = null;
 
-        // ✅ garder une cible valide
+        // Deuxième correction : si la cible courante était l'éliminé, on cherche la suivante valide
         if (this.opponents.length > 0) {
           if (wasCurrentTarget || this.currentOpponentIndex >= this.opponents.length) {
             this.currentOpponentIndex = Math.min(eliminatedIndex, this.opponents.length - 1);
@@ -1539,19 +1942,25 @@ export default {
       }
     },
 
+    // Joue le son de tir (réutilise l'instance Audio pour éviter les allocations répétées)
     playShootSound() {
       if (!this.shootAudio) {
         this.shootAudio = new Audio(shootSrc);
       }
-      this.shootAudio.currentTime = 0;
+      this.shootAudio.currentTime = 0; // Rembobinage pour permettre les tirs rapprochés
       this.shootAudio.volume = this.settingsStore.effectsVolume / 100;
-      this.shootAudio.play().catch(() => {});
+      this.shootAudio.play().catch(() => {}); // Catch silencieux (politique autoplay navigateur)
     },
 
+    // ----------------------------------------------------------
+    // Émet l'événement socket "shoot" avec les coordonnées du tir.
+    // Convertit l'index linéaire (0-99) en coordonnées (x, y) sur la grille 10x10.
+    // Place immédiatement la cellule en état "pending" en attendant la réponse serveur.
+    // ----------------------------------------------------------
     sendShoot(index, targetOverride = null) {
       const target = targetOverride || (this.isTeamMode ? this.currentEnemy : this.currentOpponent);
-      const x = index % 10;
-      const y = Math.floor(index / 10);
+      const x = index % 10; // Colonne
+      const y = Math.floor(index / 10); // Ligne
 
       socket.emit("shoot", {
         gameId: this.gameId,
@@ -1561,15 +1970,25 @@ export default {
         y,
       });
 
+      // Marquage optimiste : la cellule passe à "pending" sans attendre le serveur
       this.updateGridCell(target.id, index, "pending");
     },
 
+    // ----------------------------------------------------------
+    // Applique le résultat d'un tir directement sur une grille.
+    // Utilisé pour la synchronisation HTTP (pas socket).
+    // Si la cible est le joueur lui-même, met à jour playerGrid.
+    // ----------------------------------------------------------
     applyShot(targetId, x, y, result, positions) {
       const idx = y * 10 + x;
       const resClean = String(result).toLowerCase();
+
+      // Son de destruction si bateau coulé
       if (resClean === "sunk" && positions && positions.length > 0) {
         this.playDestructionSound();
       }
+
+      // Tir sur le joueur lui-même
       if (String(targetId) === String(this.user.id)) {
         const newGrid = [...this.playerGrid];
         newGrid[idx] = { ...newGrid[idx], status: resClean };
@@ -1581,18 +2000,28 @@ export default {
         return;
       }
 
+      // Tir sur un adversaire
       this.updateGridCell(targetId, idx, resClean, positions);
     },
 
+    // ----------------------------------------------------------
+    // Gestionnaire de l'événement socket "shot-fired".
+    // Traite un tir effectué par n'importe quel joueur.
+    // Si la cible est le joueur → met à jour playerGrid + vérifie la défaite.
+    // Sinon → met à jour la grille de la cible concernée.
+    // ----------------------------------------------------------
     onShotFired(data) {
       this.playShootSound();
       const { targetId, x, y, result, positions } = data;
       const idx = parseInt(y) * 10 + parseInt(x);
       const safeResult = result ? String(result).toLowerCase() : "pending";
+
       if (safeResult === "sunk" && positions && positions.length > 0) {
         this.playDestructionSound();
       }
+
       if (String(targetId) === String(this.user.id)) {
+        // Tir reçu : mise à jour de la grille du joueur
         const newGrid = [...this.playerGrid];
         newGrid[idx] = { ...newGrid[idx], status: safeResult };
         if (positions) {
@@ -1602,21 +2031,30 @@ export default {
           });
         }
         this.playerGrid = newGrid;
-        this.checkDefeat();
+        this.checkDefeat(); // Vérifie si tous les bateaux sont coulés
       } else {
+        // Tir sur un adversaire : mise à jour de sa grille
         this.updateGridCell(targetId, idx, safeResult, positions);
       }
     },
 
+    // ----------------------------------------------------------
+    // Polling HTTP des tirs : récupère et applique tous les tirs depuis le serveur.
+    //   1. incomingShots : tirs reçus par le joueur (playerGrid)
+    //   2. playerShots   : tirs effectués par le joueur (grilles adverses)
+    //   3. allShots      : tous les tirs (mode équipe + pending d'autres joueurs)
+    //   4. alliés        : tirs reçus par les alliés (leurs grilles)
+    // ----------------------------------------------------------
     async fetchEnemyShots() {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_BASE_URL}/api/games/${this.gameId}/shots?playerId=${this.user.id}`,
           { credentials: "include" },
         );
         const data = await res.json();
         if (!data || !data.success) return;
 
+        // --- 1. Tirs entrants (sur le joueur) ---
         const incomingShots = data.incomingShots || [];
         if (incomingShots.length > 0) {
           const updatedGrid = [...this.playerGrid];
@@ -1629,6 +2067,7 @@ export default {
             const incoming = s.result ? String(s.result).toLowerCase() : null;
 
             if (!incoming) {
+              // Tir non résolu : marque "pending" seulement si pas déjà résolu
               if (current !== "hit" && current !== "miss" && current !== "sunk") {
                 updatedGrid[idx] = { ...updatedGrid[idx], status: "pending" };
                 changed = true;
@@ -1636,10 +2075,13 @@ export default {
               return;
             }
 
+            // Mise à jour si le statut a changé
             if (current !== incoming) {
               updatedGrid[idx] = { ...updatedGrid[idx], status: incoming };
               changed = true;
             }
+
+            // Propagation des positions pour les bateaux coulés
             if (incoming === "sunk" && s.positions) {
               s.positions.forEach((p) => {
                 const pIdx = p.y * 10 + p.x;
@@ -1653,22 +2095,26 @@ export default {
 
           if (changed) {
             this.playerGrid = updatedGrid;
-            this.$nextTick(() => this.checkDefeat());
+            this.$nextTick(() => this.checkDefeat()); // Vérifie la défaite après mise à jour
           }
         }
 
+        // --- 2. Tirs sortants (effectués par le joueur) ---
         const myShots = data.playerShots || [];
         myShots.forEach((s) => {
           if (!s.result) return;
           const idx = parseInt(s.target_y) * 10 + parseInt(s.target_x);
+          // Si la cible n'est plus dans la liste, recharge les adversaires
           if (!this.opponents.find((o) => String(o.id) === String(s.target_id))) {
             this.fetchOpponents();
           }
           this.updateGridCell(s.target_id, idx, String(s.result).toLowerCase(), s.positions);
         });
 
+        // --- 3. Tous les tirs (pending d'autres joueurs + mode équipe) ---
         if (data.allShots) {
           data.allShots.forEach((s) => {
+            // Ignore les tirs du joueur lui-même et les tirs sur lui-même (déjà traités)
             if (String(s.id_player) === String(this.user.id)) return;
             if (String(s.target_id) === String(this.user.id)) return;
 
@@ -1679,10 +2125,12 @@ export default {
 
             const currentVal = target.grid[idx];
             if (s.state === "pending" && s.result === null) {
+              // Tir d'un autre joueur non résolu : marque pending si case encore libre
               if (!["hit", "miss", "sunk"].includes(currentVal)) {
                 this.updateGridCell(s.target_id, idx, "pending");
               }
             } else if (s.result) {
+              // Tir résolu d'un autre joueur : met à jour si pas déjà résolu
               if (!["hit", "miss", "sunk"].includes(currentVal)) {
                 this.updateGridCell(s.target_id, idx, String(s.result).toLowerCase(), s.positions);
               }
@@ -1690,8 +2138,10 @@ export default {
           });
         }
 
+        // --- 4. Mise à jour des grilles alliées (mode équipe uniquement) ---
         if (this.isTeamMode && data.allShots) {
           this.allies.forEach((ally) => {
+            // Ne considère que les tirs résolus dont l'allié est la cible
             const allyShots = data.allShots.filter(
               (s) => Number(s.target_id) === Number(ally.id) && s.result && s.state === "resolved",
             );
@@ -1710,8 +2160,11 @@ export default {
             ally.grid = newGrid;
           });
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
 
+      // Remplacement des références pour déclencher la réactivité Vue sur tous les tableaux
       this.opponents = [...this.opponents];
       if (this.isTeamMode) {
         this.enemies = [...this.enemies];
@@ -1719,8 +2172,14 @@ export default {
       }
     },
 
+    // ----------------------------------------------------------
+    // Gère la fin de partie.
+    // Détermine victoire/défaite/égalité.
+    // Arrête tous les intervalles et les écouteurs socket.
+    // ----------------------------------------------------------
     handleGameOver(payload) {
-      if (this.gameOver) return;
+      if (this.gameOver) return; // Protection contre les appels multiples
+
       this.gameOver = true;
       clearInterval(this.fetchInterval);
       clearInterval(this.turnInterval);
@@ -1734,10 +2193,12 @@ export default {
         this.popupIcon = "draw";
         isVictory = false;
       } else if (this.isTeamMode && payload.winnerTeam != null) {
+        // Mode équipe : victoire si l'équipe gagnante est la nôtre
         isVictory = Number(payload.winnerTeam) === Number(this.myTeamNumber);
         msg = isVictory ? "Victoire" : "Défaite";
         this.popupIcon = isVictory ? "trophy" : "defeat";
       } else {
+        // Mode normal : victoire si le gagnant est le joueur connecté
         isVictory = String(payload.winnerId) === String(this.user.id);
         msg = isVictory ? "Victoire" : "Défaite";
         this.popupIcon = isVictory ? "trophy" : "defeat";
@@ -1747,10 +2208,15 @@ export default {
       this.showEndPopup(`${msg} !`, isVictory);
     },
 
+    // ----------------------------------------------------------
+    // Abandon volontaire de la partie.
+    // Appelle l'API pour éliminer le joueur avec la raison "abandon".
+    // Peut varier selon le mode : en équipe, passage en spectateur si des alliés survivent ; en solo, fin immédiate avec popup d'abandon.
+    // ----------------------------------------------------------
     async abandonGame() {
       if (!this.userId) return;
       try {
-        const res = await fetch(`${API_BASE_URL}/api/games/eliminate-player`, {
+        const res = await authFetch(`${API_BASE_URL}/api/games/eliminate-player`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ gameId: this.gameId, playerId: this.userId, reason: "abandon" }),
@@ -1761,7 +2227,7 @@ export default {
         this.playerStatus = "dead";
 
         if (data.finished) {
-          // La partie est terminée (D était le dernier de son équipe)
+          // L'abandon du joueur a mis fin à la partie
           const myTeamWon = this.isTeamMode
             ? Number(data.winner_team) === Number(this.myTeamNumber)
             : false;
@@ -1769,20 +2235,28 @@ export default {
           this.popupIcon = myTeamWon ? "trophy" : "abandon";
           this.showEndPopup(myTeamWon ? "Victoire !" : "Abandon confirmé.", myTeamWon);
         } else if (this.isTeamMode) {
-          // D a des alliés encore en vie → spectateur
+          // Des alliés sont encore en jeu → passage en mode spectateur
           this.enterSpectatorMode();
         } else {
           this.claimReward(false);
           this.popupIcon = "abandon";
           this.showEndPopup("Abandon confirmé.", false);
         }
-      } catch (_) {}
+      } catch {
+        // En cas d'erreur réseau ou serveur, on peut afficher un message d'erreur ou réessayer
+      }
     },
 
+    // ----------------------------------------------------------
+    // Affiche la popup de fin de partie et fige l'état du jeu.
+    // Arrête les intervalles, déconnecte les sockets, réinitialise le timer visuel.
+    // ----------------------------------------------------------
     showEndPopup(msg, isVictory = false) {
       this.popupMessage = msg;
+      // Icône de repli si l'appelant ne l'a pas définie : isVictory prime sur le texte du
+      // message (plus fiable que chercher "Victoire", qui dépend de la langue)
       if (!this.popupIcon) {
-        if (msg.includes("Victoire")) this.popupIcon = "trophy";
+        if (isVictory) this.popupIcon = "trophy";
         else if (msg.includes("Égalité")) this.popupIcon = "draw";
         else if (msg.toLowerCase().includes("abandon")) this.popupIcon = "abandon";
         else this.popupIcon = "defeat";
@@ -1791,28 +2265,37 @@ export default {
       this.gameOver = true;
       clearInterval(this.fetchInterval);
       clearInterval(this.turnInterval);
-      clearActiveGame();
+      clearActiveGame(); // Efface la partie active du service socket
       this.removeSocketListeners();
-      this.turnTimer = 7;
+      this.turnTimer = 7; // Remet le timer à plein pour l'animation de sortie
       this.updateCircle();
     },
 
+    // Passe le joueur en mode spectateur
     enterSpectatorMode() {
       this.isSpectator = true;
       this.playerStatus = "dead";
       this.selectedCell = null;
     },
 
+    // ----------------------------------------------------------
+    // Vérifie localement si le joueur a perdu.
+    // Si oui, notifie l'API pour élimination officielle.
+    // Le serveur renvoie le résultat final.
+    // ----------------------------------------------------------
     async checkDefeat() {
       if (this.playerStatus !== "in_game") return;
+
       const shipCells = this.playerGrid.filter((c) => c.shipNumber > 0);
-      if (!shipCells.length) return;
+      if (!shipCells.length) return; // Grille vide (données pas encore chargées)
+
+      // Vérifie si toutes les cases avec bateau sont en état "hit" ou "sunk"
       const allDestroyed = shipCells.every((c) => c.status === "hit" || c.status === "sunk");
       if (!allDestroyed) return;
 
       this.playerStatus = "dead";
       try {
-        const res = await fetch(`${API_BASE_URL}/api/games/eliminate-player`, {
+        const res = await authFetch(`${API_BASE_URL}/api/games/eliminate-player`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ gameId: this.gameId, playerId: this.user.id, reason: "shot" }),
@@ -1821,6 +2304,7 @@ export default {
         if (!data.success) return;
 
         if (data.finished) {
+          // La défaite du joueur a terminé la partie
           const myTeamWon = this.isTeamMode
             ? data.winner_team === this.myTeamNumber
             : data.winner_id === this.user.id;
@@ -1842,27 +2326,38 @@ export default {
           this.claimReward(isVic);
           this.showEndPopup(msg, isVic);
         } else if (this.isTeamMode) {
+          // Des alliés survivent → passage en spectateur
           this.enterSpectatorMode();
         } else {
           this.claimReward(false);
           this.popupIcon = "defeat";
           this.showEndPopup("Tous vos bateaux sont coulés !", false);
         }
-      } catch (_) {}
+      } catch {
+        // Ignore les erreurs de fetch (timeout, réseau, etc.)
+      }
     },
 
+    // ----------------------------------------------------------
+    // Initialise les audios.
+    // Appelé une seule fois dans mounted().
+    // ----------------------------------------------------------
     initAudio() {
       this.heartbeatAudio = new Audio(heartbeatSrc);
-      this.heartbeatAudio.loop = true;
+      this.heartbeatAudio.loop = true; // Boucle infinie tant que des bateaux sont coulés
       this.heartbeatAudio.volume = this.settingsStore.effectsVolume / 100;
       this.shootAudio = new Audio(shootSrc);
       this.shootAudio.volume = this.settingsStore.effectsVolume / 100;
       this.destructionAudio = new Audio(destructionSrc);
       this.destructionAudio.volume = this.settingsStore.effectsVolume / 100;
     },
+
+    // Tente de lancer le son heartbeat
     playHeartbeat() {
       this.heartbeatAudio?.play().catch(() => {});
     },
+
+    // Crée et démarre le heartbeat s'il n'existe pas encore
     startHeartbeat() {
       if (this.heartbeatAudio) return;
       this.heartbeatAudio = new Audio(heartbeatSrc);
@@ -1870,12 +2365,20 @@ export default {
       this.heartbeatAudio.volume = this.settingsStore.effectsVolume / 100;
       this.heartbeatAudio.play().catch(() => {});
     },
+
+    // Met en pause et libère l'instance heartbeatAudio
     stopHeartbeat() {
       if (this.heartbeatAudio) {
         this.heartbeatAudio.pause();
         this.heartbeatAudio = null;
       }
     },
+
+    // ----------------------------------------------------------
+    // Ajuste la vitesse de lecture du heartbeat selon les pertes.
+    // Désactive l'effet si le setting est désactivé ou si la partie est finie.
+    // playbackRate : 1x (0 bateau coulé) → 1.8x (tous coulés)
+    // ----------------------------------------------------------
     updateHeartbeatSpeed() {
       if (!this.settingsStore.showHeartbeat) {
         this.stopHeartbeat();
@@ -1888,10 +2391,11 @@ export default {
           this.heartbeatAudio.playbackRate = 1 + ratio * 0.8;
         }
       } else {
-        this.stopHeartbeat();
+        this.stopHeartbeat(); // Aucun bateau coulé ou partie finie
       }
     },
 
+    // Joue le son de destruction (bateau coulé)
     playDestructionSound() {
       if (!this.destructionAudio) {
         this.destructionAudio = new Audio(destructionSrc);
@@ -1901,10 +2405,16 @@ export default {
       this.destructionAudio.play().catch(() => {});
     },
 
+    // Ouvre la modale des paramètres in-game
     goToSettings() {
       this.showSettings = true;
     },
 
+    // ----------------------------------------------------------
+    // Retourne à la page d'accueil.
+    // Nettoyage préalable du localStorage : supprime les anciennes entrées
+    // "reward_claimed_*" si leur nombre dépasse 10 (évite l'accumulation).
+    // ----------------------------------------------------------
     goHome() {
       const keys = Object.keys(localStorage).filter((k) => k.startsWith("reward_claimed_"));
       if (keys.length > 10) {

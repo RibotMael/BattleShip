@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+/*import { reactive } from 'vue';
 
 export const invitationStore = reactive({
   invitations: []
@@ -7,8 +7,10 @@ export const invitationStore = reactive({
 /**
  * Supprime une invitation de la liste locale (Front-end)
  */
+/*
 export function removeInvitation(inviteId) {
   invitationStore.invitations = invitationStore.invitations.filter(
     inv => (inv.ID || inv.id) !== inviteId
   );
 }
+*/

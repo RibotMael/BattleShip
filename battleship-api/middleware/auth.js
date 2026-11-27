@@ -1,4 +1,17 @@
-import jwt from 'jsonwebtoken';
+import jwt from "jsonwebtoken";
+
+/**
+ * Vérifie un JWT et retourne son payload, ou null s'il est absent/invalide/expiré.
+ * Utilisé par l'authentification Socket.IO (index.js).
+ */
+export function verifyToken(token) {
+  if (!token || typeof token !== "string") return null;
+  try {
+    return jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Middleware d'authentification JWT.
@@ -6,20 +19,22 @@ import jwt from 'jsonwebtoken';
  */
 export function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, message: 'Token manquant ou mal formé.' });
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res
+      .status(401)
+      .json({ success: false, message: "Token manquant ou mal formé." });
   }
 
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.split(" ")[1];
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded; 
+    req.user = decoded;
     next();
   } catch (err) {
-    if (err.name === 'TokenExpiredError') {
-      return res.status(401).json({ success: false, message: 'Token expiré.' });
+    if (err.name === "TokenExpiredError") {
+      return res.status(401).json({ success: false, message: "Token expiré." });
     }
-    return res.status(401).json({ success: false, message: 'Token invalide.' });
+    return res.status(401).json({ success: false, message: "Token invalide." });
   }
 }
 
@@ -30,7 +45,7 @@ export function requireAuth(req, res, next) {
 export function requireSelf(req, res, next) {
   const paramId = parseInt(req.params.id, 10);
   if (req.user.id !== paramId) {
-    return res.status(403).json({ success: false, message: 'Accès interdit.' });
+    return res.status(403).json({ success: false, message: "Accès interdit." });
   }
   next();
 }

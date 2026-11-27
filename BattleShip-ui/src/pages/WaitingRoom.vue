@@ -1099,10 +1099,30 @@ h1 {
 </style>
 
 <script>
+// ============================================================
+//  COMPOSANT : LobbyRoom (script uniquement)
+//  Gère la salle d'attente avant le début d'une partie.
+//
+//  Responsabilités :
+//    - Afficher les joueurs présents et leur statut
+//    - Permettre à l'hôte d'assigner les équipes, d'inviter
+//      des amis, d'expulser des joueurs et de lancer la partie
+//    - Écouter les événements socket en temps réel (kick, fermeture)
+//    - Poller l'état du lobby toutes les 3s pour rester synchronisé
+//    - Rediriger automatiquement vers PlaceShips quand la partie
+//      passe en statut "placement"
+// ============================================================
+
 import api from "@/api/api.js";
 import socket from "../services/socket.js";
+
+// Bus d'événements global : permet de détecter les mises à jour du profil
+// (ex. changement de fond d'écran, de pseudo) depuis d'autres composants
 import { userBus } from "@/eventBus.js";
 
+// Import dynamique de toutes les images de fond disponibles via Vite glob.
+// Le résultat est un dictionnaire { "NomFichier.png": urlModule }
+// pour accéder rapidement à l'image par son nom de fichier.
 const backgroundImgs = Object.fromEntries(
   Object.entries(
     import.meta.glob("../assets/Bataille_Navale_Assets-main/Background/*.png", { eager: true }),
@@ -1110,35 +1130,49 @@ const backgroundImgs = Object.fromEntries(
 );
 
 export default {
+  // gameId peut être passé en prop depuis le routeur ou récupéré via $route.params
   props: { gameId: { type: [String, Number], required: false } },
+
   data() {
     return {
-      //  État de la Partie et Session
-      localGameId: null,
-      game: null,
-      isHost: false,
-      polling: null,
-      errorMsg: "",
-      _mounted: false,
+      // ----- État de la Partie et Session -----
+      localGameId: null, // ID de la partie courant (normalisé depuis prop ou route param)
+      game: null, // Objet partie : { ID_Game, id_creator, status, mode, TotalPlayers }
+      isHost: false, // Vrai si l'utilisateur connecté est le créateur de la partie
+      polling: null, // Référence du setTimeout de polling (annulable au démontage)
+      errorMsg: "", // Message d'erreur à afficher dans le template
+      _mounted: false, // Drapeau interne : empêche les actions asynchrones après démontage
 
-      //  Utilisateur et Identification
-      currentUser: JSON.parse(localStorage.getItem("user")) || null,
-      userId: 0,
+      // ----- Utilisateur et Identification -----
+      currentUser: JSON.parse(localStorage.getItem("user")) || null, // Profil complet depuis localStorage
+      userId: 0, // ID numérique de l'utilisateur (normalisé dans created())
 
-      //  Joueurs et Social
-      players: [],
-      friends: [],
-      teamAssignments: {},
+      // ----- Joueurs et Social -----
+      players: [], // Liste des joueurs présents dans la salle (depuis l'API)
+      friends: [], // Liste des amis de l'utilisateur avec leur statut isOnline
+      teamAssignments: {}, // Map { userId → teamNumber } reflétant les assignations courantes
     };
   },
 
+  // ============================================================
+  //  WATCH
+  // ============================================================
   watch: {
+    // Surveille userBus.userUpdated pour rafraîchir currentUser depuis localStorage
+    // quand le profil est modifié ailleurs (ex. achat d'un thème en boutique)
     "userBus.userUpdated"() {
       this.currentUser = JSON.parse(localStorage.getItem("user")) || null;
     },
   },
 
+  // ============================================================
+  //  COMPUTED — Propriétés calculées
+  // ============================================================
   computed: {
+    // Construit le style CSS du fond d'écran dynamique.
+    // Utilise activeFondFolder du profil pour sélectionner l'image achetée.
+    // Applique un dégradé sombre par-dessus pour lisibilité du contenu.
+    // Fallback : "Accueil.png" si aucune image personnalisée n'est trouvée.
     backgroundStyle() {
       const folder = this.currentUser?.activeFondFolder ?? "";
       const key = folder ? `Accueil${folder}.png` : "Accueil.png";
@@ -1149,6 +1183,10 @@ export default {
         backgroundPosition: "center",
       };
     },
+
+    // Retourne la liste des joueurs en incluant toujours l'utilisateur courant.
+    // Si players[] est vide (données pas encore chargées), affiche au moins "Moi"
+    // pour éviter un lobby visuellement vide au premier rendu.
     playersWithMe() {
       const allPlayers = Array.isArray(this.players) ? this.players : [];
       if (allPlayers.length === 0 && this.userId) {
@@ -1156,37 +1194,62 @@ export default {
       }
       return allPlayers;
     },
+
+    // Nombre de joueurs requis par équipe (TotalPlayers divisé en 2 équipes).
+    // Retourne 0 si game n'est pas encore chargé.
     playersPerTeam() {
       return this.game?.TotalPlayers ? this.game.TotalPlayers / 2 : 0;
     },
+
+    // Joueurs non encore assignés à une équipe (team_number absent ou falsy dans teamAssignments)
     unassignedPlayers() {
       return this.playersWithMe.filter((p) => !this.teamAssignments[this.getUserId(p)]);
     },
+
+    // Joueurs assignés à l'équipe 1
     team1Players() {
       return this.playersWithMe.filter(
         (p) => Number(this.teamAssignments[this.getUserId(p)]) === 1,
       );
     },
+
+    // Joueurs assignés à l'équipe 2
     team2Players() {
       return this.playersWithMe.filter(
         (p) => Number(this.teamAssignments[this.getUserId(p)]) === 2,
       );
     },
+
+    // Détermine si le bouton "Lancer" doit être actif.
+    // Conditions :
+    //   - La partie doit exister et l'utilisateur doit être l'hôte
+    //   - Battle-royale : au moins 2 joueurs présents
+    //   - Modes équipe : chaque équipe doit être complète (team1 = team2 = playersPerTeam)
     canStartGame() {
       if (!this.game || !this.isHost) return false;
       if (this.game.mode === "battle_royale") return this.playersWithMe.length >= 2;
       const req = this.playersPerTeam;
       return this.team1Players.length === req && this.team2Players.length === req;
     },
+
+    // Vrai si le nombre de joueurs actuels est inférieur au minimum requis.
+    // Utilisé pour afficher un message d'avertissement dans le lobby.
     hasNotEnoughPlayers() {
       if (!this.game) return false;
       if (this.game.mode === "battle_royale") return this.playersWithMe.length < 2;
       return this.playersWithMe.length < (this.game.TotalPlayers || 2);
     },
+
+    // Vrai si au moins un joueur n'est pas encore assigné à une équipe.
+    // N'est jamais vrai en battle-royale (pas d'équipes).
     hasUnassignedPlayers() {
       if (!this.game) return false;
       return this.game.mode !== "battle_royale" && this.unassignedPlayers.length > 0;
     },
+
+    // Vrai si les équipes sont déséquilibrées (inégalité entre team1 et team2).
+    // Ignoré si les joueurs sont en nombre insuffisant ou non-assignés
+    // (ces cas sont déjà couverts par hasNotEnoughPlayers / hasUnassignedPlayers).
     hasUnbalancedTeams() {
       if (!this.game || this.game.mode === "battle_royale") return false;
       if (this.hasNotEnoughPlayers || this.hasUnassignedPlayers) return false;
@@ -1197,49 +1260,103 @@ export default {
     },
   },
 
+  // ============================================================
+  //  CREATED — Initialisation au montage
+  //  Utilise created() plutôt que mounted() pour démarrer les
+  //  appels API avant le premier rendu.
+  // ============================================================
   async created() {
     this._mounted = true;
 
+    // Normalisation de l'ID utilisateur (compatible avec les deux formats de l'objet user)
     this.userId = Number(this.currentUser?.id || this.currentUser?.ID_Users || 999);
+
+    // Récupération de l'ID de partie depuis la prop ou les paramètres de route
     this.localGameId = this.gameId || this.$route.params.gameId;
+
+    // Chargement initial : état de la salle, amis, démarrage du polling
     await this.initRoom();
 
+    // Enregistrement du socket pour la présence en ligne et les notifications
     socket.emit("register-user", { userId: this.userId });
     socket.emit("join-game", { gameId: String(this.localGameId) });
 
+    // Mise à jour du statut en ligne d'un ami dans la liste locale
     socket.on("friend-status-change", ({ userId, isOnline }) => {
       const f = this.friends.find((fr) => Number(this.getUserId(fr)) === Number(userId));
       if (f) f.isOnline = isOnline;
     });
+
+    // Réception d'une expulsion :
+    //   - Si c'est le joueur lui-même → redirection vers la sélection de mode
+    //   - Sinon → rafraîchissement de la liste pour retirer le joueur expulsé
     socket.on("player-kicked", ({ playerId }) => {
       if (Number(playerId) === this.userId) this.$router.replace("/gamemode");
       else this.fetchGame();
     });
+
+    // L'hôte a fermé la salle → tous les joueurs sont renvoyés vers la sélection de mode
     socket.on("room-closed", () => {
       this.exitDueToClosure("La salle a été fermée par l'hôte.");
     });
   },
 
+  // ============================================================
+  //  BEFORE UNMOUNT — Nettoyage avant destruction
+  // ============================================================
   beforeUnmount() {
     this._mounted = false;
+
+    // Arrêt du polling de rafraîchissement
     if (this.fetchInterval) {
       clearInterval(this.fetchInterval);
       this.fetchInterval = null;
     }
+
+    // Notification au serveur que le joueur quitte la room socket
     socket.emit("leave-room", this.localGameId);
+
+    // Suppression de tous les écouteurs socket enregistrés dans created()
     socket.off("friend-status-change");
     socket.off("player-kicked");
     socket.off("room-closed");
   },
 
+  // ============================================================
+  //  METHODS
+  // ============================================================
   methods: {
+    // ----------------------------------------------------------
+    // getUserId(obj)
+    // Extrait l'ID numérique d'un objet joueur ou ami,
+    // quel que soit le nom de la clé utilisée dans l'objet.
+    // Couvre les différentes conventions de nommage des APIs :
+    //   ID_Users, id_users, id, id_player, ID
+    // ----------------------------------------------------------
     getUserId(obj) {
       if (!obj) return null;
       return Number(obj.ID_Users || obj.id_users || obj.id || obj.id_player || obj.ID);
     },
+
+    // ----------------------------------------------------------
+    // isPlayerInGame(id)
+    // Vérifie si un joueur (par son ID) est déjà présent dans
+    // la liste des joueurs de la salle.
+    // Utilisé pour filtrer les amis déjà dans la partie
+    // lors de l'invitation groupée (inviteAllFriends).
+    // ----------------------------------------------------------
     isPlayerInGame(id) {
       return this.playersWithMe.some((p) => Number(this.getUserId(p)) === Number(id));
     },
+
+    // ----------------------------------------------------------
+    // fetchFriends()
+    // Charge la liste des amis de l'utilisateur depuis l'API.
+    // Normalise le format de réponse (tableau direct ou objet { friends: [] }).
+    // Initialise isOnline à false pour tous les amis ;
+    // la valeur réelle est mise à jour par l'événement socket "friend-status-change".
+    // Émet "get_online_friends" pour déclencher une notification initiale du statut.
+    // ----------------------------------------------------------
     async fetchFriends() {
       try {
         const res = await api.get(`/friends/list/${this.userId}`);
@@ -1247,9 +1364,24 @@ export default {
         this.friends = data.map((f) => ({ ...f, isOnline: false }));
         socket.emit("get_online_friends");
       } catch {
-        this.friends = [];
+        this.friends = []; // En cas d'erreur, on affiche une liste vide sans bloquer le lobby
       }
     },
+
+    // ----------------------------------------------------------
+    // fetchGame()
+    // Récupère l'état courant de la partie depuis l'API et met à jour
+    // le state local (game, players, isHost, teamAssignments).
+    //
+    // Comportements automatiques :
+    //   - Si la partie n'existe plus (success: false ou 404/410) →
+    //     exitDueToClosure() pour renvoyer le joueur vers le menu
+    //   - Si un joueur non-hôte n'est plus dans la liste (expulsion) →
+    //     exitDueToClosure() avec message
+    //   - Si status = "placement" → redirection vers PlaceShips
+    //
+    // Retourne true si le rafraîchissement a réussi, false sinon.
+    // ----------------------------------------------------------
     async fetchGame() {
       try {
         const res = await api.get(`/games/${this.localGameId}`);
@@ -1260,16 +1392,18 @@ export default {
         }
 
         const g = data.game;
+        // Normalisation de l'objet game : unifie les noms de clés et ajoute le mode
         this.game = {
           ID_Game: g.id_Game || g.ID_Game,
           id_creator: g.id_creator || g.ID_Creator,
           status: g.status,
-          mode: Number(g.id_game_type) === 1 ? "battle_royale" : "classic",
+          mode: Number(g.id_game_type) === 1 ? "battle_royale" : "classic", // 1 = battle-royale
           TotalPlayers: g.TotalPlayers || 2,
         };
         this.players = Array.isArray(data.players) ? data.players : [];
         this.isHost = Number(this.userId) === Number(this.game.id_creator);
 
+        // Vérification que le joueur est toujours dans la partie (protection anti-kick silencieux)
         if (!this.isHost) {
           const stillPresent = this.players.some(
             (p) => Number(this.getUserId(p)) === Number(this.userId),
@@ -1280,6 +1414,8 @@ export default {
           }
         }
 
+        // Reconstruction de teamAssignments depuis les données serveur
+        // N'écrase que les joueurs ayant un team_number défini (évite de perdre les non-assignés)
         const newAssign = {};
         this.players.forEach((p) => {
           const pId = this.getUserId(p);
@@ -1289,31 +1425,55 @@ export default {
         });
         this.teamAssignments = newAssign;
 
+        // Redirection automatique si la partie est passée en phase de placement
         if (this.game.status === "placement") {
           this.$router.replace({ name: "PlaceShips", params: { gameId: this.game.ID_Game } });
         }
         return true;
       } catch (err) {
+        // La partie a été supprimée ou est inaccessible
         if (err.response?.status === 404 || err.response?.status === 410) {
           this.exitDueToClosure("La salle a été fermée par l'hôte.");
         }
         return false;
       }
     },
+
+    // ----------------------------------------------------------
+    // initRoom()
+    // Point d'entrée de l'initialisation du lobby.
+    // Appelée dans created() après avoir défini userId et localGameId.
+    // Séquence : état de la salle → liste des amis → démarrage du polling
+    // ----------------------------------------------------------
     async initRoom() {
       await this.fetchGame();
       await this.fetchFriends();
       this.setupPolling();
     },
+
+    // ----------------------------------------------------------
+    // setupPolling()
+    // Démarre un rafraîchissement récursif toutes les 3 secondes
+    // via setTimeout (plutôt que setInterval) pour éviter les
+    // appels qui se chevauchent si fetchGame() prend plus de 3s.
+    // S'arrête automatiquement si _mounted passe à false (beforeUnmount).
+    // ----------------------------------------------------------
     setupPolling() {
       if (this.polling) clearTimeout(this.polling);
       const tick = async () => {
-        if (!this._mounted) return;
+        if (!this._mounted) return; // Guard : ne rien faire après démontage
         await this.fetchGame();
-        this.polling = setTimeout(tick, 3000);
+        this.polling = setTimeout(tick, 3000); // Replanification après chaque appel
       };
       this.polling = setTimeout(tick, 3000);
     },
+
+    // ----------------------------------------------------------
+    // inviteFriend(friendId)
+    // Envoie une invitation à rejoindre la partie à un ami spécifique.
+    // Appelle POST /invitation avec gameId, senderId et receiverId.
+    // Silencieux en cas de succès (pas de feedback visuel direct).
+    // ----------------------------------------------------------
     async inviteFriend(friendId) {
       if (!this.game?.ID_Game || !friendId) {
         this.errorMsg = "Données d'invitation manquantes.";
@@ -1329,6 +1489,14 @@ export default {
         this.errorMsg = "Impossible de joindre le service d'invitation.";
       }
     },
+
+    // ----------------------------------------------------------
+    // assignTeam(playerId, team)
+    // Assigne un joueur à une équipe (1 ou 2).
+    // Seul l'hôte peut appeler cette méthode (guard isHost).
+    // Appelle POST /games/assign-team puis rafraîchit l'état
+    // pour que le changement soit reflété immédiatement dans le lobby.
+    // ----------------------------------------------------------
     async assignTeam(playerId, team) {
       if (!this.isHost) return;
       try {
@@ -1338,19 +1506,37 @@ export default {
           team,
           hostId: Number(this.userId),
         });
-        await this.fetchGame();
+        await this.fetchGame(); // Resynchronisation immédiate après modification
       } catch {
         this.errorMsg = "Erreur lors du changement d'équipe.";
       }
     },
+
+    // ----------------------------------------------------------
+    // leaveRoom()
+    // Permet à un joueur de quitter volontairement la salle.
+    // Appelle POST /games/leave puis redirige vers la sélection de mode.
+    // Note : si le joueur est l'hôte, la route /games/leave côté serveur
+    // dissout entièrement la partie (tous les joueurs sont retirés).
+    // ----------------------------------------------------------
     async leaveRoom() {
       try {
         await api.post("/games/leave", { gameId: this.game.ID_Game, playerId: this.userId });
         this.$router.replace("/gamemode");
       } catch {}
     },
+
+    // ----------------------------------------------------------
+    // kickPlayer(playerId)
+    // Expulse un joueur de la salle (hôte uniquement).
+    // Protections :
+    //   - Empêche l'hôte de s'expulser lui-même
+    //   - Confirmation utilisateur via window.confirm
+    // Après l'expulsion, le joueur expulsé sera redirigé via
+    // l'événement socket "player-kicked" qu'il recevra.
+    // ----------------------------------------------------------
     async kickPlayer(playerId) {
-      if (this.getUserId({ id: playerId }) === this.userId) return;
+      if (this.getUserId({ id: playerId }) === this.userId) return; // L'hôte ne peut pas se kick
       if (!confirm("Voulez-vous vraiment exclure ce joueur ?")) return;
       try {
         await api.post("/games/kick", {
@@ -1358,28 +1544,55 @@ export default {
           hostId: Number(this.userId),
           targetPlayerId: Number(playerId),
         });
-        await this.fetchGame();
+        await this.fetchGame(); // Mise à jour de la liste des joueurs
       } catch {}
     },
+
+    // ----------------------------------------------------------
+    // inviteAllFriends()
+    // Invite en masse tous les amis qui sont :
+    //   - En ligne (isOnline = true)
+    //   - Pas déjà présents dans la salle
+    // Les invitations sont envoyées séquentiellement (await dans le for…of)
+    // pour éviter de surcharger le serveur avec des requêtes parallèles.
+    // ----------------------------------------------------------
     async inviteAllFriends() {
       const onlineFriends = this.friends.filter(
         (f) => f.isOnline && !this.isPlayerInGame(this.getUserId(f)),
       );
       for (const friend of onlineFriends) await this.inviteFriend(this.getUserId(friend));
     },
+
+    // ----------------------------------------------------------
+    // startGame()
+    // Lance la partie (hôte uniquement, bouton "Démarrer").
+    // Appelle POST /games/start avec les assignations d'équipes.
+    // Le serveur passe la partie en "placement" ; le prochain
+    // appel de fetchGame() dans le polling détectera ce changement
+    // et redirigera automatiquement vers PlaceShips.
+    // ----------------------------------------------------------
     async startGame() {
       try {
         await api.post("/games/start", {
           gameId: this.game.ID_Game,
           userId: this.userId,
-          teams: this.teamAssignments,
+          teams: this.teamAssignments, // Passé pour référence mais géré côté serveur via BDD
         });
       } catch {
         this.errorMsg = "Erreur démarrage.";
       }
     },
+
+    // ----------------------------------------------------------
+    // exitDueToClosure(reason)
+    // Gestion centralisée des fermetures forcées du lobby
+    // (salle supprimée, expulsion, partie introuvable).
+    // Arrête le polling et redirige vers la sélection de mode.
+    // Le paramètre reason est accepté mais non affiché ici ;
+    // il peut être utilisé par le template pour un toast/message.
+    // ----------------------------------------------------------
     exitDueToClosure(reason = "Salle fermée.") {
-      this._mounted = false;
+      this._mounted = false; // Bloque immédiatement tout tick de polling en cours
       if (this.polling) {
         clearTimeout(this.polling);
         this.polling = null;
