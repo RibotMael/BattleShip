@@ -287,8 +287,8 @@ const startGame = async () => {
       name: "WaitingRoom",
       params: { gameId: normalizedGame.ID_Game },
     });
-  } catch (err) {
-    const errorMsg = err.response?.data?.message || "Impossible de contacter le serveur.";
+  } catch {
+    // The creation error is handled by the API/error UI; no additional action is needed here.
   } finally {
     loading.value = false;
   }
@@ -543,5 +543,12 @@ input:checked + .check-box {
 .dropdown-leave-to {
   opacity: 0;
   transform: translateY(-10px);
+}
+/* ===== CORRECTIF MOBILE (ajouté) : bouton « Annuler » trop petit au doigt (21px de haut) ===== */
+@media (pointer: coarse) {
+  .btn-back {
+    min-height: 44px;
+    padding: 10px 18px;
+  }
 }
 </style>

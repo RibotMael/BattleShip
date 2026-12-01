@@ -465,6 +465,54 @@
 .content-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(29, 233, 192, 0.3);
 }
+/* ===== CORRECTIF MOBILE (ajouté) : hauteur dynamique =====
+   « 100vh » = hauteur de l'écran SANS la barre d'adresse du navigateur mobile : le bas de la
+   page (et de la zone qui défile) restait caché sous l'écran. « dvh » suit la hauteur réellement
+   visible. (Déjà utilisé dans Profile / AuthForm / FriendsPopup.) */
+@supports (height: 100dvh) {
+  .menu-container {
+    height: 100dvh;
+  }
+}
+
+/* ===== CORRECTIFS MOBILE (ajoutés) : en-tête et titre de la page Règles =====
+   - le bouton « QUARTIER GÉNÉRAL » recouvrait le titre « ARCHIVES TACTIQUES » ;
+   - le titre « D'ENGAGEMENT » (2,5rem + 4px d'espacement) touchait les deux bords de l'écran. */
+@media (max-width: 600px) {
+  .top-bar {
+    gap: 10px;
+    padding: 0.8rem 1rem;
+  }
+  .right-section {
+    min-width: 0;
+  }
+  .btn-back-nav {
+    flex-shrink: 0;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0.5rem 0.8rem;
+  }
+  .btn-label {
+    font-size: 0.8rem;
+    line-height: 1.15;
+    text-align: left;
+  }
+  .page-title-badge {
+    font-size: 0.7rem;
+    letter-spacing: 2px;
+    text-align: right;
+  }
+  .content-scroll {
+    padding: 0 14px 40px;
+  }
+  .logo-container-small {
+    margin-bottom: 1.8rem;
+  }
+  .cyber-title {
+    font-size: clamp(1.5rem, 8vw, 2.5rem);
+    letter-spacing: clamp(1px, 0.7vw, 4px);
+  }
+}
 </style>
 
 <script>
@@ -478,6 +526,7 @@ const backgroundImgs = Object.fromEntries(
 );
 
 export default {
+  name: "RulesView",
   data() {
     return {
       currentUser: JSON.parse(localStorage.getItem("user")) || null,

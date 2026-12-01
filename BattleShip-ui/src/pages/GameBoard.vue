@@ -3663,4 +3663,119 @@ body {
   max-height: 600px;
   opacity: 1;
 }
+/* ============================================================
+   CORRECTIFS MOBILE (ajoutés)
+   ============================================================ */
+
+/* 1. Tir RATÉ bien visible, sur PC comme sur téléphone.
+   Avant : un point de 6px, blanc à 30 % d'opacité => invisible sur les petites cases d'un
+   téléphone (un tir touché, lui, colore toute la case, d'où l'absence de problème).
+   Maintenant : le point suit la taille de la case, est presque opaque, avec un halo, et la
+   case prend une légère teinte bleue pour être repérable d'un coup d'oeil. */
+.cell.miss {
+  background: rgba(120, 190, 255, 0.12);
+}
+.cell.miss::after {
+  width: 38%;
+  height: 38%;
+  min-width: 7px;
+  min-height: 7px;
+  background: rgba(235, 248, 255, 0.92);
+  box-shadow:
+    0 0 0 2px rgba(150, 205, 255, 0.3),
+    0 0 6px rgba(150, 205, 255, 0.55);
+}
+.thumb-cell.miss {
+  background: rgba(150, 205, 255, 0.5);
+}
+
+/* 2. Tactile : pas de zoom au double-tap (tirs rapides), pas de flash gris au toucher */
+.cell,
+.clickable-cell {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 3. Disposition téléphone : chrono compact, puis la grille de TIR, puis ma flotte (plus petite).
+   Avec des tours de 7 secondes, la grille de tir ne doit pas être sous la ligne de flottaison. */
+@media (max-width: 850px) {
+  .battle-page {
+    padding: 8px 8px 16px;
+  }
+  .tactical-header h1 {
+    font-size: 0.85rem;
+    letter-spacing: 2px;
+  }
+  .tactical-layout,
+  .br-layout {
+    gap: 10px;
+  }
+  .tactical-layout .system-status {
+    order: -2;
+    width: auto;
+    margin: 0;
+    transform: none;
+  }
+  .timer-module,
+  .timer-svg {
+    width: 58px;
+    height: 58px;
+  }
+  .t-value {
+    font-size: 1.05rem;
+  }
+  .tactical-layout .enemy-side,
+  .tactical-layout .team-right {
+    order: -1;
+  }
+  .tactical-layout .player-side,
+  .tactical-layout .team-left {
+    order: 0;
+  }
+  /* (2 classes : doit l'emporter sur « .player-section .grid-container { max-width: 100% } ») */
+  .tactical-layout .main-player {
+    max-width: 210px;
+  }
+  /* Grille d'un allié : même taille réduite que « ma flotte » (le panneau reste déroulable) */
+  .allies-container {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .ally-mini-block {
+    width: 100%;
+    max-width: 210px;
+  }
+  /* La légende du bouton Masquer/Révéler était cachée sur mobile : il ne restait qu'une
+     capsule vide de 16x8px. On la réaffiche, avec une cible tactile correcte. */
+  .tactical-layout .main-player .grid-label {
+    gap: 6px;
+    font-size: 0.85rem;
+    letter-spacing: 1px;
+    white-space: nowrap;
+  }
+  .btn-hide-grid .hide-label {
+    display: inline;
+  }
+  .btn-hide-grid {
+    min-height: 28px;
+    padding: 4px 10px;
+  }
+  /* Sélecteur de cible (battle royale), utilisé à chaque tour : cible tactile plus grande,
+     et police 16px (en dessous, Safari iPhone zoome automatiquement à l'ouverture de la liste) */
+  .target-select {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .grid-wrapper {
+    padding: 4px;
+  }
+  .grid-label {
+    min-height: 0;
+    margin-bottom: 6px;
+    font-size: 0.95rem;
+    letter-spacing: 1.5px;
+  }
+}
 </style>

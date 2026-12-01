@@ -1096,6 +1096,51 @@ h1 {
     height: 95vh;
   }
 }
+/* ===== CORRECTIFS MOBILE (ajoutés) =====
+   Les boutons du bas (« ENGAGER LE COMBAT » / « ABANDONNER ») étaient côte à côte avec de
+   larges marges : « ABANDONNER » dépassait de l'écran. On les empile sur téléphone. */
+@media (max-width: 600px) {
+  .hud-footer {
+    padding: 12px 14px;
+  }
+  .button-group {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .btn-cyber {
+    flex: none;
+    width: 100%;
+    min-height: 46px;
+    padding: 13px 14px;
+    letter-spacing: 1px;
+  }
+}
+/* Écrans tactiles : cibles de 36px au lieu de 26px (inviter / échanger d'équipe / retirer) */
+@media (pointer: coarse) {
+  .btn-invite,
+  .btn-swap,
+  .btn-remove {
+    width: 36px;
+    height: 36px;
+  }
+  .member-actions {
+    gap: 6px;
+  }
+}
+/* ===== CORRECTIF MOBILE (ajouté) : hauteur dynamique =====
+   « 100vh » = hauteur de l'écran SANS la barre d'adresse du navigateur mobile : le bas de la
+   page (et de la zone qui défile) restait caché sous l'écran. « dvh » suit la hauteur réellement
+   visible. (Déjà utilisé dans Profile / AuthForm / FriendsPopup.) */
+@supports (height: 100dvh) {
+  .room-container {
+    height: 85dvh;
+  }
+  @media (max-width: 900px) {
+    .room-container {
+      height: 95dvh;
+    }
+  }
+}
 </style>
 
 <script>
@@ -1116,9 +1161,6 @@ h1 {
 import api from "@/api/api.js";
 import socket from "../services/socket.js";
 
-// Bus d'événements global : permet de détecter les mises à jour du profil
-// (ex. changement de fond d'écran, de pseudo) depuis d'autres composants
-import { userBus } from "@/eventBus.js";
 
 // Import dynamique de toutes les images de fond disponibles via Vite glob.
 // Le résultat est un dictionnaire { "NomFichier.png": urlModule }
@@ -1141,7 +1183,7 @@ export default {
       isHost: false, // Vrai si l'utilisateur connecté est le créateur de la partie
       polling: null, // Référence du setTimeout de polling (annulable au démontage)
       errorMsg: "", // Message d'erreur à afficher dans le template
-      _mounted: false, // Drapeau interne : empêche les actions asynchrones après démontage
+      mounted: false, // Drapeau interne : empêche les actions asynchrones après démontage
 
       // ----- Utilisateur et Identification -----
       currentUser: JSON.parse(localStorage.getItem("user")) || null, // Profil complet depuis localStorage
@@ -1523,7 +1565,9 @@ export default {
       try {
         await api.post("/games/leave", { gameId: this.game.ID_Game, playerId: this.userId });
         this.$router.replace("/gamemode");
-      } catch {}
+      } catch {
+        // silencieux
+      }
     },
 
     // ----------------------------------------------------------
@@ -1545,7 +1589,9 @@ export default {
           targetPlayerId: Number(playerId),
         });
         await this.fetchGame(); // Mise à jour de la liste des joueurs
-      } catch {}
+      } catch {
+        // silencieux
+      }
     },
 
     // ----------------------------------------------------------
@@ -1588,10 +1634,8 @@ export default {
     // Gestion centralisée des fermetures forcées du lobby
     // (salle supprimée, expulsion, partie introuvable).
     // Arrête le polling et redirige vers la sélection de mode.
-    // Le paramètre reason est accepté mais non affiché ici ;
-    // il peut être utilisé par le template pour un toast/message.
     // ----------------------------------------------------------
-    exitDueToClosure(reason = "Salle fermée.") {
+    exitDueToClosure() {
       this._mounted = false; // Bloque immédiatement tout tick de polling en cours
       if (this.polling) {
         clearTimeout(this.polling);

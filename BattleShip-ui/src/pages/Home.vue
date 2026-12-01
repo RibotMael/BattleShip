@@ -204,7 +204,6 @@ import AuthForm from "../components/AuthForm.vue";
 import FriendsPopup from "../components/FriendsPopup.vue";
 import logo from "@/assets/images/BATTLESHIPLOGO.png";
 import { invitationStore, userBus } from "@/eventBus.js";
-import api from "@/api/api.js";
 import { watch } from "vue";
 import { i18nStore } from "@/stores/i18n";
 
@@ -224,6 +223,7 @@ const backgroundImgs = Object.fromEntries(
 );
 
 export default {
+  name: "HomePage",
   components: { AuthForm, FriendsPopup },
   data() {
     return {
@@ -757,6 +757,15 @@ export default {
 
   .menu-logo {
     max-width: 300px;
+  }
+}
+/* ===== CORRECTIF MOBILE (ajouté) : hauteur dynamique =====
+   « 100vh » = hauteur de l'écran SANS la barre d'adresse du navigateur mobile : le bas de la
+   page (et de la zone qui défile) restait caché sous l'écran. « dvh » suit la hauteur réellement
+   visible. (Déjà utilisé dans Profile / AuthForm / FriendsPopup.) */
+@supports (height: 100dvh) {
+  .menu-container {
+    height: 100dvh;
   }
 }
 </style>

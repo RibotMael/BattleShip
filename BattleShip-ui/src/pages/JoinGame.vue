@@ -168,7 +168,7 @@ export default {
         if (res.data.success) {
           this.publicGames = res.data.games;
         }
-      } catch (err) {
+      } catch {
         // Mode silencieux
       } finally {
         this.loading = false;
@@ -196,7 +196,7 @@ export default {
         } else {
           //(res.data.message || "Impossible de rejoindre la partie.");
         }
-      } catch (err) {
+      } catch {
         //alert(err.response?.data?.message || "Erreur lors de la connexion.");
       }
     },
@@ -539,6 +539,20 @@ select option {
   }
   .filters-bar {
     gap: 1rem;
+  }
+}
+/* ===== CORRECTIF MOBILE (ajouté) : hauteur dynamique =====
+   « 100vh » = hauteur de l'écran SANS la barre d'adresse du navigateur mobile : le bas de la
+   page (et de la zone qui défile) restait caché sous l'écran. « dvh » suit la hauteur réellement
+   visible. (Déjà utilisé dans Profile / AuthForm / FriendsPopup.) */
+@supports (height: 100dvh) {
+  .join-container {
+    height: 85dvh;
+  }
+  @media (max-width: 600px) {
+    .join-container {
+      height: 95dvh;
+    }
   }
 }
 </style>

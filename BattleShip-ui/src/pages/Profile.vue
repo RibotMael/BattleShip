@@ -263,6 +263,7 @@ const backgroundImgs = Object.fromEntries(
 );
 
 export default {
+  name: "UserProfile",
   data() {
     return {
       //  Profil et Identité
@@ -366,7 +367,7 @@ export default {
         if (!prefix && this.avatar) {
           this.updatePreview(this.avatar);
         }
-      } catch (e) {
+      } catch {
         // silencieux
       }
     },
@@ -391,7 +392,7 @@ export default {
           stored.gamesPlayed = this.gamesPlayed;
           localStorage.setItem("user", JSON.stringify(stored));
         }
-      } catch (e) {
+      } catch {
         // Silencieux
       }
     },
@@ -461,7 +462,7 @@ export default {
         }
 
         userBus.userUpdated = !userBus.userUpdated;
-      } catch (err) {
+      } catch {
         // Mode silencieux
       }
     },
@@ -472,7 +473,7 @@ export default {
         localStorage.removeItem("user");
         userBus.userUpdated = !userBus.userUpdated;
         this.$router.push("/");
-      } catch (err) {
+      } catch {
         // Mode silencieux
       }
     },
@@ -952,5 +953,24 @@ input[type="text"]::placeholder {
 .btn-delete:hover {
   opacity: 1;
   background: rgba(239, 68, 68, 0.08);
+}
+/* ===== CORRECTIFS MOBILE (ajoutés) =====
+   Les tuiles de stats (Jouées / Victoires / Défaites) refusaient de rétrécir sous la taille
+   de leur texte et dépassaient de leur carte sur les écrans étroits. */
+.stat-pill {
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .stats-row {
+    gap: 6px;
+  }
+  .stat-pill {
+    gap: 6px;
+    padding: 8px;
+  }
+  .stat-pill-label {
+    font-size: 0.58rem;
+    letter-spacing: 0;
+  }
 }
 </style>
